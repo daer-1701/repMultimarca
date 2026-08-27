@@ -36,4 +36,3 @@ yarn-error.log*
 
 # Respaldos MySQL descargados desde producción (no commitear).
 /backups/
-
