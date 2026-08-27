@@ -116,6 +116,19 @@ export function diaRangoDatetimeSql(
   };
 }
 
+/** Resta días a una fecha `YYYY-MM-DD` (calendario UTC). */
+export function restarDiasIso(iso: string, dias: number): string {
+  const p = parseIsoDateOnly(iso);
+  if (!p) return iso;
+  const [y, m, d] = p.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - dias);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
 /** Muestra una fecha `YYYY-MM-DD` en formato corto Bolivia. */
 export function formatIsoDateOnlyBo(iso: string): string {
   const p = parseIsoDateOnly(iso);

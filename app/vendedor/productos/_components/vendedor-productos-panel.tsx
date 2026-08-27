@@ -19,6 +19,7 @@ export function VendedorProductosPanel({
         <VentaCatalogoBuscador
           miSucursalId={miSucursalId}
           descripcionStock="Stock por sucursal; tu depósito va resaltado."
+          precioTopeAlFinal
         />
       </div>
     </div>

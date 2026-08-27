@@ -78,7 +78,8 @@ export async function listComprasAdmin(
   const lim = sqlInt(opts.limit ?? 500, 5000);
 
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT c.id, c.fecha, c.numero_documento, c.observaciones, c.total_bs, c.total_usd, c.estado, c.tipo_pago,
+    `SELECT c.id, c.fecha, c.numero_documento, c.observaciones,
+            c.subtotal_bs, c.subtotal_usd, c.estado, c.tipo_pago,
             s.nombre AS sucursal_nombre,
             pr.nombre AS proveedor_nombre,
             COALESCE(NULLIF(TRIM(u.nombre_completo), ''), u.username, '—') AS usuario_nombre,
@@ -88,10 +89,10 @@ export async function listComprasAdmin(
      INNER JOIN sucursales s ON s.id = c.sucursal_id
      INNER JOIN proveedores pr ON pr.id = c.proveedor_id
      INNER JOIN usuarios u ON u.id = c.usuario_id
-     WHERE c.estado = 'confirmada'
-       AND DATE(c.fecha) >= ? AND DATE(c.fecha) <= ?
+     WHERE DATE(c.fecha) >= ? AND DATE(c.fecha) <= ?
        AND (? IS NULL OR c.sucursal_id = ?)
-     ORDER BY c.fecha DESC, c.id DESC
+     ORDER BY CASE c.estado WHEN 'pendiente' THEN 0 WHEN 'confirmada' THEN 1 ELSE 2 END,
+              c.fecha DESC, c.id DESC
      LIMIT ${lim}`,
     [d1, d2, sucursalId, sucursalId]
   );
@@ -112,8 +113,8 @@ export async function listComprasAdmin(
       tipoPago: String(r.tipo_pago ?? ""),
       cantidadLineas: Number(r.cantidad_lineas ?? 0),
       cantidadUnidades: Number(r.cantidad_unidades ?? 0),
-      totalBs: Number(r.total_bs ?? 0),
-      totalUsd: Number(r.total_usd ?? 0),
+      totalBs: Number(r.subtotal_bs ?? 0),
+      totalUsd: Number(r.subtotal_usd ?? 0),
       estado: String(r.estado ?? ""),
     };
   });
@@ -133,8 +134,8 @@ export async function sumTotalesComprasAdminEnRango(
 
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT COUNT(*) AS cantidad,
-            COALESCE(SUM(c.total_bs), 0) AS total_bs,
-            COALESCE(SUM(c.total_usd), 0) AS total_usd,
+            COALESCE(SUM(c.subtotal_bs), 0) AS total_bs,
+            COALESCE(SUM(c.subtotal_usd), 0) AS total_usd,
             COALESCE((
               SELECT SUM(cd.cantidad)
               FROM compra_detalle cd
@@ -175,7 +176,7 @@ export async function getCompraDetalleAdmin(compraId: number): Promise<{
      INNER JOIN sucursales s ON s.id = c.sucursal_id
      INNER JOIN proveedores pr ON pr.id = c.proveedor_id
      INNER JOIN usuarios u ON u.id = c.usuario_id
-     WHERE c.id = ? AND c.estado = 'confirmada'
+     WHERE c.id = ?
      LIMIT 1`,
     [compraId]
   );

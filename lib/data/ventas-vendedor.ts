@@ -131,6 +131,7 @@ export async function listProductosParaVentaCatalogoJson(input: {
     medida: r.medida,
     unidad: r.unidad,
     descripcion: r.descripcion,
+    repuesto: r.repuesto,
     marca_auto: r.marca_auto,
     procedencia: r.procedencia,
     qr_payload: r.qr_payload ?? "",

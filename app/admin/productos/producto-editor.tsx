@@ -42,7 +42,7 @@ export async function ProductoEditor({
           <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/20 px-3 py-2 text-sm text-emerald-100/90">
             El <strong className="font-medium text-emerald-200">código</strong> y el{" "}
             <strong className="font-medium text-emerald-200">QR</strong> se generan solos al crear (mismo
-            número, secuencia según el catálogo).
+            número, sin ceros a la izquierda; ej. 9967).
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
@@ -76,14 +76,14 @@ export async function ProductoEditor({
           </div>
         )}
         <div>
-          <label htmlFor="nombre" className="text-xs font-medium uppercase tracking-wider text-slate-500">
-            Nombre *
+          <label htmlFor="descripcion" className="text-xs font-medium uppercase tracking-wider text-slate-500">
+            Descripción *
           </label>
           <input
-            id="nombre"
-            name="nombre"
+            id="descripcion"
+            name="descripcion"
             required
-            defaultValue={product?.nombre ?? ""}
+            defaultValue={product?.descripcion?.trim() || product?.nombre || ""}
             className={field}
           />
         </div>
@@ -143,6 +143,19 @@ export async function ProductoEditor({
           />
         </div>
         <div>
+          <label htmlFor="proveedor" className="text-xs font-medium uppercase tracking-wider text-slate-500">
+            Proveedor
+          </label>
+          <input
+            id="proveedor"
+            name="proveedor"
+            defaultValue={product?.proveedor_nombre ?? ""}
+            className={field}
+            placeholder="Nombre del proveedor"
+            autoComplete="off"
+          />
+        </div>
+        <div>
           <label htmlFor="medida" className="text-xs font-medium uppercase tracking-wider text-slate-500">
             Medida
           </label>
@@ -160,18 +173,6 @@ export async function ProductoEditor({
             name="especificacion"
             rows={2}
             defaultValue={product?.especificacion ?? ""}
-            className={field}
-          />
-        </div>
-        <div>
-          <label htmlFor="descripcion" className="text-xs font-medium uppercase tracking-wider text-slate-500">
-            Descripción
-          </label>
-          <textarea
-            id="descripcion"
-            name="descripcion"
-            rows={3}
-            defaultValue={product?.descripcion ?? ""}
             className={field}
           />
         </div>

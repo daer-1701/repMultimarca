@@ -7,6 +7,7 @@ export async function listProductosForOskCsvExport(): Promise<ProductoOskCsvRow[
     `SELECT p.codigo, p.codigo_pieza, p.especificacion, p.nombre, p.repuesto, p.procedencia,
             p.marca_auto, p.unidad, p.medida, p.precio_venta_lista_bs
      FROM productos p
+     WHERE p.estado = 'activo'
      ORDER BY CAST(p.codigo AS UNSIGNED) ASC, p.id ASC`
   );
   return (rows as RowDataPacket[]).map((r) => ({

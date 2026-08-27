@@ -84,6 +84,7 @@ export function BajaLineasTabla({
                         codigo={ln.codigo}
                         qrPayload={ln.qrPayload}
                         descripcion={ln.descripcion ?? ln.nombre}
+                        medida={ln.medida}
                         imagenesUrls={ln.imagenesUrls}
                         size="sm"
                       />

@@ -9,7 +9,7 @@ import {
   type ProductoUpdateInput,
 } from "@/lib/data/productos";
 import { getSucursal } from "@/lib/data/sucursales";
-import type { ResultSetHeader } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 export type TipoPagoCompra = "efectivo" | "qr" | "tarjeta" | "credito";
 
@@ -105,7 +105,92 @@ export type IngresoCompraResult =
   | { ok: true; compraId: number }
   | { ok: false; message: string };
 
+let comprasEstadoListo = false;
+
+async function ensureComprasEstadoEnum(): Promise<void> {
+  if (comprasEstadoListo) return;
+  try {
+    await pool.execute(
+      `ALTER TABLE compras MODIFY COLUMN estado ENUM('pendiente','confirmada','rechazada') NOT NULL DEFAULT 'pendiente'`
+    );
+  } catch (err: unknown) {
+    const e = err as { errno?: number; code?: string };
+    if (e.errno !== 1054 && e.errno !== 1265 && e.code !== "ER_DUP_FIELDNAME") {
+      console.error(err);
+    }
+  }
+  comprasEstadoListo = true;
+}
+
+async function aplicarStockCompra(
+  conn: Awaited<ReturnType<typeof pool.getConnection>>,
+  compraId: number,
+  sucursalId: number,
+  usuarioId: number
+): Promise<void> {
+  const [lineas] = await conn.query<RowDataPacket[]>(
+    `SELECT id, producto_id, cantidad,
+            precio_compra_unitario_bs, precio_compra_unitario_usd,
+            total_linea_bs, total_linea_usd
+     FROM compra_detalle WHERE compra_id = ? ORDER BY id ASC`,
+    [compraId]
+  );
+
+  for (const row of lineas) {
+    const detalleId = Number(row.id);
+    const productoId = Number(row.producto_id);
+    const cant = Math.trunc(Number(row.cantidad));
+    if (cant < 1) continue;
+
+    const precioUnitBs = Number(row.precio_compra_unitario_bs ?? 0);
+    const precioUnitUsd = Number(row.precio_compra_unitario_usd ?? 0);
+    const totalBs = Number(row.total_linea_bs ?? 0);
+    const totalUsd = Number(row.total_linea_usd ?? 0);
+    /** Costo de lote = precio compra unitario cargado en el ingreso; si falta, deriva del total línea. */
+    const costoUnitBs =
+      Number.isFinite(precioUnitBs) && precioUnitBs >= 0
+        ? round2(precioUnitBs)
+        : round2(totalBs / cant);
+    const costoUnitUsd =
+      Number.isFinite(precioUnitUsd) && precioUnitUsd >= 0
+        ? round4(precioUnitUsd)
+        : round4(totalUsd / cant);
+
+    await conn.execute(
+      `INSERT INTO lotes (
+        producto_id, compra_detalle_id, sucursal_id,
+        cantidad_inicial, stock_restante, costo_unitario_bs, costo_unitario_usd, fecha_ingreso, agotado
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), 0)`,
+      [productoId, detalleId, sucursalId, cant, cant, costoUnitBs, costoUnitUsd]
+    );
+
+    /** Todo el stock restante del producto (todas las sucursales) pasa al nuevo precio de compra. */
+    await conn.execute(
+      `UPDATE lotes
+       SET costo_unitario_bs = ?, costo_unitario_usd = ?
+       WHERE producto_id = ?
+         AND stock_restante > 0`,
+      [costoUnitBs, costoUnitUsd, productoId]
+    );
+
+    await conn.execute(
+      `INSERT INTO inventario (producto_id, sucursal_id, stock, actualizado_en)
+       VALUES (?, ?, ?, NOW())
+       ON DUPLICATE KEY UPDATE stock = stock + VALUES(stock), actualizado_en = NOW()`,
+      [productoId, sucursalId, cant]
+    );
+
+    await conn.execute(
+      `INSERT INTO movimientos_inventario (
+        producto_id, sucursal_id, tipo, cantidad, referencia_tipo, referencia_id, usuario_id, nota, fecha
+      ) VALUES (?, ?, 'entrada', ?, 'compra', ?, ?, ?, NOW())`,
+      [productoId, sucursalId, cant, compraId, usuarioId, `Compra #${compraId}`]
+    );
+  }
+}
+
 export async function registrarIngresoCompra(input: IngresoCompraInput): Promise<IngresoCompraResult> {
+  await ensureComprasEstadoEnum();
   const tc = input.tipoCambioSnapshot;
   if (!Number.isFinite(tc) || tc <= 0) {
     return { ok: false, message: "Tipo de cambio inválido." };
@@ -221,7 +306,7 @@ export async function registrarIngresoCompra(input: IngresoCompraInput): Promise
         numero_documento, proveedor_id, usuario_id, sucursal_id, tipo_pago,
         tipo_cambio_id, tipo_cambio_snapshot, precio_flete_total_bs,
         subtotal_bs, subtotal_usd, total_bs, total_usd, observaciones, estado, fecha
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmada', NOW())`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', NOW())`,
       [
         input.numeroDocumento?.trim() || null,
         input.proveedorId,
@@ -244,7 +329,7 @@ export async function registrarIngresoCompra(input: IngresoCompraInput): Promise
       const line = c.line;
       const cant = Math.trunc(line.cantidad);
       const patch = c.patch!;
-      const [detRes] = await conn.execute<ResultSetHeader>(
+      await conn.execute<ResultSetHeader>(
         `INSERT INTO compra_detalle (
           compra_id, producto_id, cantidad,
           precio_compra_unitario_bs, precio_compra_unitario_usd,
@@ -269,32 +354,6 @@ export async function registrarIngresoCompra(input: IngresoCompraInput): Promise
           c.totalUsd,
         ]
       );
-      const detalleId = detRes.insertId;
-
-      const costoUnitBs = round2(c.totalBs / cant);
-      const costoUnitUsd = round4(c.totalUsd / cant);
-
-      await conn.execute(
-        `INSERT INTO lotes (
-          producto_id, compra_detalle_id, sucursal_id,
-          cantidad_inicial, stock_restante, costo_unitario_bs, costo_unitario_usd, fecha_ingreso, agotado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), 0)`,
-        [line.productoId, detalleId, input.sucursalId, cant, cant, costoUnitBs, costoUnitUsd]
-      );
-
-      await conn.execute(
-        `INSERT INTO inventario (producto_id, sucursal_id, stock, actualizado_en)
-         VALUES (?, ?, ?, NOW())
-         ON DUPLICATE KEY UPDATE stock = stock + VALUES(stock), actualizado_en = NOW()`,
-        [line.productoId, input.sucursalId, cant]
-      );
-
-      await conn.execute(
-        `INSERT INTO movimientos_inventario (
-          producto_id, sucursal_id, tipo, cantidad, referencia_tipo, referencia_id, usuario_id, nota, fecha
-        ) VALUES (?, ?, 'entrada', ?, 'compra', ?, ?, ?, NOW())`,
-        [line.productoId, input.sucursalId, cant, compraId, input.usuarioId, `Compra #${compraId}`]
-      );
     }
 
     await conn.commit();
@@ -303,6 +362,102 @@ export async function registrarIngresoCompra(input: IngresoCompraInput): Promise
     await conn.rollback();
     console.error(e);
     return { ok: false, message: "No se pudo registrar la compra (error de base de datos)." };
+  } finally {
+    conn.release();
+  }
+}
+
+export async function confirmarCompraPendiente(
+  compraId: number,
+  usuarioId: number
+): Promise<IngresoCompraResult> {
+  if (!Number.isFinite(compraId) || compraId < 1) {
+    return { ok: false, message: "Compra inválida." };
+  }
+  await ensureComprasEstadoEnum();
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT id, sucursal_id, usuario_id, estado FROM compras WHERE id = ? FOR UPDATE`,
+      [compraId]
+    );
+    if (rows.length === 0) {
+      await conn.rollback();
+      return { ok: false, message: "La compra no existe." };
+    }
+    const c = rows[0] as RowDataPacket;
+    const estado = String(c.estado ?? "");
+    if (estado === "confirmada") {
+      await conn.rollback();
+      return { ok: false, message: "Esta compra ya está confirmada." };
+    }
+    if (estado === "rechazada") {
+      await conn.rollback();
+      return { ok: false, message: "Esta compra fue rechazada." };
+    }
+    if (estado !== "pendiente") {
+      await conn.rollback();
+      return { ok: false, message: "La compra no está pendiente." };
+    }
+
+    const sucursalId = Number(c.sucursal_id);
+    const usuarioMov = Number.isFinite(usuarioId) && usuarioId > 0 ? usuarioId : Number(c.usuario_id);
+    await aplicarStockCompra(conn, compraId, sucursalId, usuarioMov);
+    await conn.execute(`UPDATE compras SET estado = 'confirmada' WHERE id = ? AND estado = 'pendiente'`, [
+      compraId,
+    ]);
+    await conn.commit();
+    return { ok: true, compraId };
+  } catch (e) {
+    await conn.rollback();
+    console.error(e);
+    return { ok: false, message: "No se pudo confirmar la compra." };
+  } finally {
+    conn.release();
+  }
+}
+
+export async function rechazarCompraPendiente(compraId: number): Promise<IngresoCompraResult> {
+  if (!Number.isFinite(compraId) || compraId < 1) {
+    return { ok: false, message: "Compra inválida." };
+  }
+  await ensureComprasEstadoEnum();
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query<RowDataPacket[]>(
+      `SELECT id, estado FROM compras WHERE id = ? FOR UPDATE`,
+      [compraId]
+    );
+    if (rows.length === 0) {
+      await conn.rollback();
+      return { ok: false, message: "La compra no existe." };
+    }
+    const estado = String((rows[0] as RowDataPacket).estado ?? "");
+    if (estado === "confirmada") {
+      await conn.rollback();
+      return { ok: false, message: "No se puede rechazar una compra ya confirmada." };
+    }
+    if (estado === "rechazada") {
+      await conn.rollback();
+      return { ok: false, message: "Esta compra ya fue rechazada." };
+    }
+    if (estado !== "pendiente") {
+      await conn.rollback();
+      return { ok: false, message: "La compra no está pendiente." };
+    }
+    await conn.execute(`UPDATE compras SET estado = 'rechazada' WHERE id = ? AND estado = 'pendiente'`, [
+      compraId,
+    ]);
+    await conn.commit();
+    return { ok: true, compraId };
+  } catch (e) {
+    await conn.rollback();
+    console.error(e);
+    return { ok: false, message: "No se pudo rechazar la compra." };
   } finally {
     conn.release();
   }

@@ -1,4 +1,5 @@
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { TraspasosNavTabs } from "@/app/admin/traspasos/_components/traspasos-nav-tabs";
 import { TraspasoForm } from "@/app/admin/traspasos/traspaso-form";
 import { listSucursales } from "@/lib/data/sucursales";
 import type { Metadata } from "next";
@@ -23,6 +24,7 @@ export default async function AdminTraspasosPage({
       description="Mové stock de una sucursal origen a una sucursal destino eligiendo productos y cantidades."
       error={sp.error}
     >
+      <TraspasosNavTabs />
       <TraspasoForm sucursales={sucursales} />
     </AdminPageShell>
   );

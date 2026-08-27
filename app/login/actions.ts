@@ -1,10 +1,26 @@
 "use server";
 
+import {
+  checkLoginRateLimit,
+  clearLoginRateLimit,
+  loginRateLimitKey,
+  recordLoginFailure,
+} from "@/lib/auth/login-rate-limit";
 import { authenticateUsuario, ROLE_HOME_PATHS } from "@/lib/auth/login-user";
 import { setSessionCookie } from "@/lib/auth/session-cookie";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 export type LoginState = { error: string } | null;
+
+function clientIpFromHeaders(h: Headers): string {
+  const fwd = h.get("x-forwarded-for");
+  if (fwd) {
+    const first = fwd.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return h.get("x-real-ip")?.trim() || "unknown";
+}
 
 export async function login(
   _prev: LoginState,
@@ -17,9 +33,26 @@ export async function login(
     return { error: "Ingresá usuario y contraseña." };
   }
 
+  const h = await headers();
+  const rateKey = loginRateLimitKey(clientIpFromHeaders(h), username);
+  const limited = checkLoginRateLimit(rateKey);
+  if (!limited.ok) {
+    const mins = Math.max(1, Math.ceil(limited.retryAfterSec / 60));
+    return {
+      error: `Demasiados intentos fallidos. Esperá ${mins} minuto${mins === 1 ? "" : "s"} e intentá de nuevo.`,
+    };
+  }
+
   const result = await authenticateUsuario(username, password);
 
   if (!result.ok) {
+    if (
+      result.reason === "invalid_credentials" ||
+      result.reason === "inactive" ||
+      result.reason === "unknown_role"
+    ) {
+      recordLoginFailure(rateKey);
+    }
     switch (result.reason) {
       case "inactive":
         return { error: "Esta cuenta está desactivada." };
@@ -31,6 +64,8 @@ export async function login(
         return { error: "Usuario o contraseña incorrectos." };
     }
   }
+
+  clearLoginRateLimit(rateKey);
 
   try {
     await setSessionCookie(result.user);

@@ -1,4 +1,5 @@
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { EliminarSucursalButton } from "@/app/admin/sucursales/_components/eliminar-sucursal-button";
 import { updateSucursalAction } from "@/app/admin/sucursales/actions";
 import { getSucursal } from "@/lib/data/sucursales";
 import type { Metadata } from "next";
@@ -90,13 +91,14 @@ export default async function EditarSucursalPage({ params, searchParams }: Props
             <option value="inactivo">Inactivo</option>
           </select>
         </div>
-        <div className="flex gap-3 pt-2">
+        <div className="flex flex-wrap items-center gap-3 pt-2">
           <button
             type="submit"
             className="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-500"
           >
             Guardar cambios
           </button>
+          <EliminarSucursalButton sucursalId={s.id} nombre={s.nombre} />
         </div>
       </form>
     </AdminPageShell>

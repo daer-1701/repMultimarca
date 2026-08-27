@@ -6,25 +6,15 @@ import {
   listTotalesVentasPorDiaPorSucursal,
   sumTotalesVentasPorSucursalEnRango,
 } from "@/lib/data/ventas-vendedor";
-import { formatDateTimeMysqlBolivia, formatIsoDateOnlyBo, parseIsoDateOnly } from "@/lib/fecha-bolivia";
+import { resolveDateRangeFilter } from "@/lib/filtros/rango-fechas";
+import { buildFilterQueryString } from "@/lib/filtros/search-params";
+import { formatIsoDateOnlyBo } from "@/lib/fecha-bolivia";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Historial de ventas",
 };
-
-function restarDiasIso(iso: string, dias: number): string {
-  const p = parseIsoDateOnly(iso);
-  if (!p) return iso;
-  const [y, m, d] = p.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() - dias);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getUTCDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
-}
 
 export default async function VendedorVentasHistorialPage({
   searchParams,
@@ -34,44 +24,27 @@ export default async function VendedorVentasHistorialPage({
   const ctx = await requireVendedorContext();
   const sp = await searchParams;
 
-  const hoy = formatDateTimeMysqlBolivia(new Date()).slice(0, 10);
-  const desdeParam = sp.desde?.trim() || "";
-  const hastaParam = sp.hasta?.trim() || "";
-  const desdeParsed = desdeParam ? parseIsoDateOnly(desdeParam) : null;
-  const hastaParsed = hastaParam ? parseIsoDateOnly(hastaParam) : null;
-
-  let filtroError: string | null = null;
-  if (desdeParam && !desdeParsed) {
-    filtroError = "La fecha «Desde» no es válida.";
-  } else if (hastaParam && !hastaParsed) {
-    filtroError = "La fecha «Hasta» no es válida.";
-  }
-
-  let fDesde = desdeParsed;
-  let fHasta = hastaParsed;
-  if (fDesde && !fHasta) fHasta = fDesde;
-  if (!fDesde && fHasta) fDesde = fHasta;
-  if (fDesde && fHasta && fDesde > fHasta) {
-    const t = fDesde;
-    fDesde = fHasta;
-    fHasta = t;
-  }
-
-  const useFiltroExplicito = Boolean(desdeParam || hastaParam);
-  const useFiltro = Boolean(fDesde && fHasta && !filtroError);
-  const apiDesde = useFiltro ? fDesde! : restarDiasIso(hoy, 29);
-  const apiHasta = useFiltro ? fHasta! : hoy;
+  const dateFiltro = resolveDateRangeFilter(sp);
+  const {
+    filtroError,
+    useFiltroExplicito,
+    apiDesde,
+    apiHasta,
+    fDesde,
+    fHasta,
+    desdeParsed,
+    hastaParsed,
+  } = dateFiltro;
 
   const [dias, totalesRango] = await Promise.all([
     listTotalesVentasPorDiaPorSucursal(ctx.sucursalId, apiDesde, apiHasta),
     sumTotalesVentasPorSucursalEnRango(ctx.sucursalId, apiDesde, apiHasta),
   ]);
 
-  const hayParamsFiltro = desdeParam !== "" || hastaParam !== "";
-  const queryFiltro =
-    useFiltroExplicito && fDesde && fHasta
-      ? `?desde=${encodeURIComponent(fDesde)}&hasta=${encodeURIComponent(fHasta)}`
-      : "";
+  const hayParamsFiltro = dateFiltro.desdeParam !== "" || dateFiltro.hastaParam !== "";
+  const queryFiltro = buildFilterQueryString(
+    useFiltroExplicito && fDesde && fHasta ? { desde: fDesde, hasta: fHasta } : {}
+  );
 
   return (
     <PanelSection

@@ -18,7 +18,7 @@ export default async function NuevoProductoPage({
       backHref="/admin/productos"
       backLabel="Productos"
       title="Nuevo producto"
-      description="Al guardar se asignan código y QR en secuencia (mismo valor). Podés adjuntar imágenes. Los precios de lista y utilidad se cargan después (p. ej. al ingresar compra)."
+      description="Al guardar se asignan código y QR en secuencia, sin ceros a la izquierda (ej. 9967). Podés adjuntar imágenes. Los precios de lista y utilidad se cargan después (p. ej. al ingresar compra)."
       error={sp.error}
     >
       <ProductoEditor mode="create" />

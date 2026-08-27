@@ -2,13 +2,11 @@
 
 import { getAdminSession } from "@/lib/auth/admin-session";
 import * as repo from "@/lib/data/productos";
+import { ensureProveedorActivoPorNombre } from "@/lib/data/proveedores";
 import { collectImageFilesFromFormData, saveProductoImagenUploads } from "@/lib/uploads/producto-imagen-files";
+import { redirectWithError } from "@/lib/server-actions/redirect-with-error";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-
-function q(msg: string, path: string) {
-  redirect(`${path}?error=${encodeURIComponent(msg)}`);
-}
 
 function str(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
@@ -42,11 +40,24 @@ function parseUnidad(formData: FormData): "JGO" | "PZA" | null {
   return null;
 }
 
-async function mergeImagenesUrls(formData: FormData): Promise<string[]> {
+async function resolveProveedorId(formData: FormData): Promise<number | null> {
+  const nombre = str(formData, "proveedor");
+  if (!nombre) return null;
+  const p = await ensureProveedorActivoPorNombre(nombre);
+  return p?.id ?? null;
+}
+
+async function mergeImagenesUrls(formData: FormData, errorPath: string): Promise<string[]> {
   const manual = parseImagenes(formData);
   const files = collectImageFilesFromFormData(formData, "imagen_archivos");
-  const uploaded = await saveProductoImagenUploads(files);
-  return [...manual, ...uploaded];
+  try {
+    const uploaded = await saveProductoImagenUploads(files);
+    return [...manual, ...uploaded];
+  } catch (e) {
+    const msg = e instanceof Error && e.message ? e.message : "No se pudieron guardar las imágenes.";
+    redirectWithError(msg, errorPath);
+    return [];
+  }
 }
 
 export async function createProductoAction(formData: FormData) {
@@ -55,24 +66,24 @@ export async function createProductoAction(formData: FormData) {
     redirect("/login");
   }
 
-  const nombre = str(formData, "nombre");
+  const descripcion = str(formData, "descripcion");
   const estado = str(formData, "estado") || "activo";
 
-  if (!nombre) {
-    q("El nombre es obligatorio.", "/admin/productos/nueva");
+  if (!descripcion) {
+    redirectWithError("La descripción es obligatoria.", "/admin/productos/nueva");
   }
   if (estado !== "activo" && estado !== "inactivo") {
-    q("Estado inválido.", "/admin/productos/nueva");
+    redirectWithError("Estado inválido.", "/admin/productos/nueva");
   }
 
   const { id } = await repo.insertProductoConCodigoSecuencial({
     codigo_pieza: strNull(formData, "codigo_pieza"),
-    nombre,
+    nombre: descripcion,
     especificacion: strNull(formData, "especificacion"),
     repuesto: strNull(formData, "repuesto"),
     procedencia: strNull(formData, "procedencia"),
     medida: strNull(formData, "medida"),
-    descripcion: strNull(formData, "descripcion"),
+    descripcion,
     unidad: parseUnidad(formData),
     marca_auto: strNull(formData, "marca_auto"),
     precio_venta_lista_bs: null,
@@ -80,9 +91,10 @@ export async function createProductoAction(formData: FormData) {
     porcentaje_utilidad: null,
     punto_tope: null,
     estado: estado as "activo" | "inactivo",
+    proveedor_id: await resolveProveedorId(formData),
   });
 
-  await repo.replaceProductoImagenes(id, await mergeImagenesUrls(formData));
+  await repo.replaceProductoImagenes(id, await mergeImagenesUrls(formData, "/admin/productos/nueva"));
   revalidatePath("/admin/productos");
   redirect("/admin/productos");
 }
@@ -95,42 +107,42 @@ export async function updateProductoAction(formData: FormData) {
 
   const id = Number(formData.get("id"));
   if (!Number.isFinite(id) || id <= 0) {
-    q("ID inválido.", "/admin/productos");
+    redirectWithError("ID inválido.", "/admin/productos");
   }
 
   const codigo = str(formData, "codigo");
   const qr_payload = str(formData, "qr_payload") || codigo;
-  const nombre = str(formData, "nombre");
+  const descripcion = str(formData, "descripcion");
   const estado = str(formData, "estado") || "activo";
 
-  if (!codigo || !nombre) {
-    q("Código y nombre son obligatorios.", `/admin/productos/${id}`);
+  if (!codigo || !descripcion) {
+    redirectWithError("Código y descripción son obligatorios.", `/admin/productos/${id}`);
   }
   if (estado !== "activo" && estado !== "inactivo") {
-    q("Estado inválido.", `/admin/productos/${id}`);
+    redirectWithError("Estado inválido.", `/admin/productos/${id}`);
   }
   if ((await repo.countProductoCodigo(codigo, id)) > 0) {
-    q("Ya existe otro producto con ese código.", `/admin/productos/${id}`);
+    redirectWithError("Ya existe otro producto con ese código.", `/admin/productos/${id}`);
   }
   if ((await repo.countProductoQrPayload(qr_payload, id)) > 0) {
-    q("Ya existe otro producto con ese QR payload.", `/admin/productos/${id}`);
+    redirectWithError("Ya existe otro producto con ese QR payload.", `/admin/productos/${id}`);
   }
 
   const existing = await repo.getProducto(id);
   if (!existing) {
-    q("Producto no encontrado.", "/admin/productos");
+    redirectWithError("Producto no encontrado.", "/admin/productos");
   }
 
   await repo.updateProducto(id, {
     codigo,
     qr_payload,
     codigo_pieza: strNull(formData, "codigo_pieza"),
-    nombre,
+    nombre: descripcion,
     especificacion: strNull(formData, "especificacion"),
     repuesto: strNull(formData, "repuesto"),
     procedencia: strNull(formData, "procedencia"),
     medida: strNull(formData, "medida"),
-    descripcion: strNull(formData, "descripcion"),
+    descripcion,
     unidad: parseUnidad(formData),
     marca_auto: strNull(formData, "marca_auto"),
     precio_venta_lista_bs: numNull(formData, "precio_venta_lista_bs"),
@@ -138,9 +150,19 @@ export async function updateProductoAction(formData: FormData) {
     porcentaje_utilidad: numNull(formData, "porcentaje_utilidad"),
     punto_tope: numNull(formData, "punto_tope"),
     estado: estado as "activo" | "inactivo",
+    proveedor_id: await resolveProveedorId(formData),
   });
 
-  await repo.replaceProductoImagenes(id, await mergeImagenesUrls(formData));
+  const precioCompraBs = numNull(formData, "precio_compra_unitario_bs");
+  const precioCompraUsd = numNull(formData, "precio_compra_unitario_usd");
+  if (precioCompraBs != null || precioCompraUsd != null) {
+    await repo.updateProductoCostoYPrecioCompra(id, {
+      precio_compra_unitario_bs: precioCompraBs,
+      precio_compra_unitario_usd: precioCompraUsd,
+    });
+  }
+
+  await repo.replaceProductoImagenes(id, await mergeImagenesUrls(formData, `/admin/productos/${id}`));
   revalidatePath("/admin/productos");
   revalidatePath(`/admin/productos/${id}`);
   redirect("/admin/productos");

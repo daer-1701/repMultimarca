@@ -1,6 +1,7 @@
 "use client";
 
 import { CajaMovimientoForm } from "@/app/cajero/reportes/ingresos-egresos/_components/caja-movimiento-form";
+import { INGRESOS_EGRESOS_PRINT_CSS } from "@/lib/caja/ingresos-egresos-reporte-html";
 import { formatoMostrarFechaBo, formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
 import { Loader2, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -187,44 +188,10 @@ function buildReporteHtml(data: ReporteData): string {
 <head>
   <meta charset="utf-8" />
   <title>INGRESOS Y EGRESOS DEL DÍA</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { font-family: "Times New Roman", Times, serif; margin: 0; padding: 14mm 16mm; color: #000; font-size: 11pt; line-height: 1.25; }
-    .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
-    .logo-box { width: 72px; height: 72px; border: 1px solid #333; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .logo-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
-    .meta { border: 1px solid #333; padding: 6px 10px; font-size: 10pt; min-width: 200px; }
-    .meta div { margin: 2px 0; }
-    .meta b { display: inline-block; min-width: 72px; }
-    .titulo-wrap { text-align: center; margin: 10px 0 6px; }
-    .titulo { font-size: 14pt; font-weight: 700; text-decoration: underline; text-transform: uppercase; letter-spacing: 0.02em; }
-    .cajero-line { font-size: 11pt; margin-bottom: 10px; }
-    table.mov { width: 100%; border-collapse: collapse; margin-top: 4px; }
-    table.mov th, table.mov td { border: 1px solid #333; padding: 5px 7px; vertical-align: top; }
-    table.mov th { font-size: 9pt; font-weight: 700; text-align: center; text-transform: uppercase; background: #f0f0f0; }
-    table.mov td.det { text-align: left; font-size: 10pt; }
-    table.mov td.cd { text-align: center; width: 56px; }
-    table.mov td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; width: 88px; }
-    table.mov td.empty { text-align: center; color: #555; padding: 16px; }
-    .chk { display: inline-block; width: 14px; height: 14px; border: 1px solid #333; vertical-align: middle; }
-    .tc-val { font-size: 9pt; font-variant-numeric: tabular-nums; font-weight: 600; }
-    .venta-linea td { font-size: 9.5pt; }
-    .venta-total td { font-weight: 600; }
-    .bottom { display: flex; justify-content: flex-end; margin-top: 14px; }
-    .totales { border: 1px solid #333; padding: 8px 12px; min-width: 240px; font-size: 10.5pt; }
-    .totales div { display: flex; justify-content: space-between; gap: 16px; margin: 4px 0; }
-    .totales .total-final { font-weight: 700; margin-top: 6px; padding-top: 4px; border-top: 1px solid #333; }
-    .firmas { display: flex; justify-content: space-between; margin-top: 36px; gap: 24px; font-size: 10.5pt; }
-    .firma { flex: 1; }
-    .firma .linea { border-bottom: 1px solid #333; height: 28px; margin: 6px 0 4px; }
-    .foot { display: flex; justify-content: space-between; margin-top: 28px; font-size: 9pt; color: #333; }
-    @media print {
-      @page { size: A4 portrait; margin: 12mm; }
-      body { padding: 0; }
-    }
-  </style>
+  <style>${INGRESOS_EGRESOS_PRINT_CSS}</style>
 </head>
 <body>
+<div class="sheet">
   <div class="top">
     <div class="logo-box"><img src="${logoSrc}" alt="" /></div>
     <div class="meta">
@@ -238,6 +205,13 @@ function buildReporteHtml(data: ReporteData): string {
   </div>
   <p class="cajero-line"><b>Cajero:</b> ${cajeroNombre}</p>
   <table class="mov">
+    <colgroup>
+      <col class="c-det" />
+      <col class="c-cd" />
+      <col class="c-num" />
+      <col class="c-num" />
+      <col class="c-num" />
+    </colgroup>
     <thead>
       <tr>
         <th>DETALLE</th>
@@ -271,6 +245,7 @@ function buildReporteHtml(data: ReporteData): string {
     <span>${fechaLarga}</span>
     <span>Impreso: ${fechaImp} · Página 1 de 1</span>
   </footer>
+</div>
 </body>
 </html>`;
 }

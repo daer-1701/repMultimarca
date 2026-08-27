@@ -45,5 +45,6 @@ export async function POST(request: Request) {
     ventaId: result.ventaId,
     creditoId: result.creditoId,
     nota: result.nota,
+    warning: result.warning ?? null,
   });
 }

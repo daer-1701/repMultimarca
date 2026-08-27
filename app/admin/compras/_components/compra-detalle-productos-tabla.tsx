@@ -8,7 +8,7 @@ const cellPad = "px-2 py-1.5";
 const borderR = "border-r border-sky-500/35";
 const resizeHandleHover = "hover:bg-sky-500/30 active:bg-sky-500/40";
 
-const DEFAULT_COL_WIDTHS = [88, 88, 88, 220, 120, 72, 72, 56, 56, 88, 88, 88, 88, 96];
+const DEFAULT_COL_WIDTHS = [88, 88, 88, 220, 120, 72, 72, 56, 56, 88, 88, 96, 88];
 
 const COL_LABELS = [
   "Código",
@@ -22,12 +22,11 @@ const COL_LABELS = [
   "Cant.",
   "Unit. USD",
   "Unit. Bs",
-  "Flete Bs",
   "Total USD",
   "Total Bs",
 ] as const;
 
-const RIGHT_ALIGN_COLS = new Set([8, 9, 10, 11, 12, 13]);
+const RIGHT_ALIGN_COLS = new Set([8, 9, 10, 11, 12]);
 
 export function CompraDetalleProductosTabla({ lineas }: { lineas: CompraDetalleLineaRow[] }) {
   const [colWidths, setColWidths] = useState<number[]>(() => [...DEFAULT_COL_WIDTHS]);
@@ -191,17 +190,13 @@ export function CompraDetalleProductosTabla({ lineas }: { lineas: CompraDetalleL
                 {ln.precioCompraUnitBs.toFixed(2)}
                 {resizeHandle(10, COL_LABELS[10])}
               </td>
-              <td className={`${cellPad} ${borderR} relative truncate text-right font-mono tabular-nums text-slate-400`}>
-                {ln.montoFleteBs.toFixed(2)}
+              <td className={`${cellPad} ${borderR} relative truncate text-right font-mono tabular-nums text-sky-200/90`}>
+                {ln.subtotalLineaUsd.toFixed(4)}
                 {resizeHandle(11, COL_LABELS[11])}
               </td>
-              <td className={`${cellPad} ${borderR} relative truncate text-right font-mono tabular-nums text-sky-200/90`}>
-                {ln.totalLineaUsd.toFixed(4)}
-                {resizeHandle(12, COL_LABELS[12])}
-              </td>
               <td className={`${cellPad} relative truncate text-right font-mono tabular-nums text-slate-100`}>
-                {ln.totalLineaBs.toFixed(2)}
-                {resizeHandle(13, COL_LABELS[13])}
+                {ln.subtotalLineaBs.toFixed(2)}
+                {resizeHandle(12, COL_LABELS[12])}
               </td>
             </tr>
             );

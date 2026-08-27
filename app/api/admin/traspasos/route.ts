@@ -78,6 +78,7 @@ export async function POST(request: Request) {
   }
 
   revalidatePath("/admin/traspasos");
+  revalidatePath("/admin/traspasos/historial");
   revalidatePath("/admin/productos");
   revalidatePath("/admin/reportes");
   return NextResponse.json({ ok: true, referenciaId: res.referenciaId });

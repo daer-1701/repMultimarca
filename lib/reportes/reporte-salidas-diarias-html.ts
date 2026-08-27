@@ -1,4 +1,5 @@
 import { formatoMostrarFechaBo } from "@/lib/fecha-bolivia";
+import { descripcionCortaParaImpresion } from "@/lib/impresion-descripcion-corta";
 import {
   escHtml,
   fmtMontoBo,
@@ -87,7 +88,7 @@ export function buildReporteSalidasDiariasHtml(input: SalidasDiariasPrintInput):
             const cod = escHtml(ln.codigoInterno?.trim() || "—");
             const cp = escHtml(ln.codigoPieza?.trim() || "—");
             const me = escHtml(ln.medida?.trim() || "—");
-            const de = escHtml(ln.descripcion?.trim() || "—");
+            const de = escHtml(descripcionCortaParaImpresion(ln.descripcion?.trim() || "—"));
             const pago = escHtml(ln.formaPagoLabel?.trim() || "—");
             const pagoCls = ln.esCredito ? "c-pago c-pago-cred" : "c-pago";
             const cant = String(Math.trunc(Number(ln.cantidad)) || 0);
@@ -114,25 +115,38 @@ export function buildReporteSalidasDiariasHtml(input: SalidasDiariasPrintInput):
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${titulo}</title>
-  <style>${reporteHojaPrintCss("landscape")}
+  <style>${reporteHojaPrintCss("portrait", "letter")}
+    .sheet { width: 6.35in; max-width: 88%; margin: 0.35in auto 0; }
+    table.items th { font-size: 7.5pt; padding: 4px 3px; }
+    table.items td { font-size: 8pt; padding: 3px 3px; }
+    tfoot td { font-size: 9pt; padding: 5px 4px; }
     table.items td, table.items th { overflow: hidden; }
-    .c-fecha { white-space: nowrap; font-size: 9pt; }
-    .c-vend { font-size: 9pt; line-height: 1.2; word-wrap: break-word; }
+    .c-fecha { white-space: nowrap; font-size: 7.5pt; }
+    .c-vend { font-size: 8pt; line-height: 1.15; word-wrap: break-word; }
     .c-pago {
-      font-size: 8.5pt;
-      line-height: 1.2;
+      font-size: 7.5pt;
+      line-height: 1.15;
       white-space: normal;
       word-wrap: break-word;
       overflow-wrap: break-word;
       hyphens: auto;
     }
     .c-pago-cred { font-weight: 700; }
-    .c-mono { font-size: 9pt; white-space: nowrap; }
-    .c-med { font-size: 9pt; word-wrap: break-word; }
-    .c-desc { font-size: 9.5pt; word-wrap: break-word; }
+    .c-mono { font-size: 7.5pt; white-space: normal; word-wrap: break-word; }
+    .c-med { font-size: 7.5pt; word-wrap: break-word; }
+    .c-desc { font-size: 8pt; word-wrap: break-word; }
+    .c-num { font-size: 8pt; white-space: nowrap; }
+    @media print {
+      @page { size: letter portrait; margin: 0.9in 0.95in 0.55in 0.95in; }
+      body { padding: 0.15in 0 0; }
+      .sheet { width: 6.35in; max-width: 100%; margin: 0 auto; }
+      table.items th { font-size: 7.5pt; padding: 4px 3px; }
+      table.items td { font-size: 8pt; padding: 3px 3px; }
+    }
   </style>
 </head>
 <body>
+<div class="sheet">
   <header class="head">
     <div class="logo"><img src="${logoSrc}" alt="" /></div>
     <div class="head-mid">
@@ -146,16 +160,16 @@ export function buildReporteSalidasDiariasHtml(input: SalidasDiariasPrintInput):
   <p class="nota">No incluye ventas a crédito pendientes de cobro (ver reporte en Créditos).</p>
   <table class="items">
     <colgroup>
+      <col style="width:9%" />
+      <col style="width:12%" />
+      <col style="width:9%" />
       <col style="width:7%" />
       <col style="width:11%" />
       <col style="width:8%" />
-      <col style="width:6%" />
-      <col style="width:12%" />
-      <col style="width:8%" />
-      <col style="width:26%" />
+      <col style="width:22%" />
       <col style="width:5%" />
-      <col style="width:8%" />
       <col style="width:9%" />
+      <col style="width:8%" />
     </colgroup>
     <thead>
       <tr>
@@ -185,6 +199,7 @@ export function buildReporteSalidasDiariasHtml(input: SalidasDiariasPrintInput):
     <span>${fi}</span>
     <span>Página 1 de 1</span>
   </footer>
+</div>
 </body>
 </html>`;
 }

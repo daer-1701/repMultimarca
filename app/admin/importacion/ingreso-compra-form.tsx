@@ -292,20 +292,24 @@ export function IngresoCompraForm({
   );
 
   /**
-   * Venta USD = compra × (1 + %util + %flete), ambos % sobre precio de compra.
+   * Recalcula precios. Por defecto cada línea usa su propio % util.
+   * `utilForAll` solo cuando el usuario cambia el % utilidad global.
    */
-  function recalcPreciosLinea(
-    utilStr: string,
+  function recalcPreciosLineas(
     fleteStr: string,
-    targetLines: LineState[]
+    targetLines: LineState[],
+    utilForAll?: string
   ): LineState[] {
-    const utilPct = Number(utilStr) || 0;
     const fletePct = Math.max(0, Number(fleteStr) || 0);
     return targetLines.map((line) => {
-      if (line.productoId == null) return line;
+      const utilStr = utilForAll != null ? utilForAll : line.porcentajeUtilidad;
+      if (line.productoId == null) {
+        return utilForAll != null ? { ...line, porcentajeUtilidad: utilStr } : line;
+      }
+      const utilPct = Number(String(utilStr).replace(",", ".")) || 0;
       const baseUsd = parseNumOrNull(line.precioCompraUsd);
       if (baseUsd == null || tcVal <= 0) {
-        return { ...line, porcentajeUtilidad: utilStr };
+        return utilForAll != null ? { ...line, porcentajeUtilidad: utilStr } : line;
       }
       const { precioVentaUsd, precioVentaBs } = precioVentaDesdeCompraUsd(
         baseUsd,
@@ -342,7 +346,7 @@ export function IngresoCompraForm({
           }
           return updated;
         });
-        return recalcPreciosLinea(pctUtilidadGlobal, pctFleteGlobal, merged);
+        return recalcPreciosLineas(pctFleteGlobal, merged);
       }
 
       if ("precioVentaBs" in patch && line.productoId != null) {
@@ -399,7 +403,7 @@ export function IngresoCompraForm({
         parseNumOrNull(line.precioCompraUsd) != null &&
         tcVal > 0
       ) {
-        return recalcPreciosLinea(pctUtilidadGlobal, pctFleteGlobal, next);
+        return recalcPreciosLineas(pctFleteGlobal, next);
       }
 
       return next;
@@ -449,11 +453,11 @@ export function IngresoCompraForm({
           repuesto: p.repuesto ?? "",
           precioVentaBs: p.precio_venta_lista_bs ?? "",
           precioVentaUsd: p.precio_venta_lista_usd ?? "",
-          porcentajeUtilidad: p.porcentaje_utilidad ?? pctUtilidadGlobal,
+          porcentajeUtilidad: pctUtilidadGlobal,
           puntoTope: p.punto_tope ?? "",
         };
       });
-      return recalcPreciosLinea(pctUtilidadGlobal, pctFleteGlobal, merged);
+      return recalcPreciosLineas(pctFleteGlobal, merged);
     });
 
     try {
@@ -474,9 +478,21 @@ export function IngresoCompraForm({
           punto_tope: string | null;
         };
         imagenes: string[];
+        ultimaCompra?: {
+          precio_compra_unitario_bs: string | null;
+          precio_compra_unitario_usd: string | null;
+        } | null;
       };
       const pr = data.producto;
       const firstImg = data.imagenes[0] ?? "";
+      const ultimaUsd = parseNumOrNull(data.ultimaCompra?.precio_compra_unitario_usd ?? "");
+      const ultimaBs = parseNumOrNull(data.ultimaCompra?.precio_compra_unitario_bs ?? "");
+      let precioCompraUsdAuto = "";
+      if (ultimaUsd != null && ultimaUsd >= 0) {
+        precioCompraUsdAuto = fmt(ultimaUsd, 4);
+      } else if (ultimaBs != null && ultimaBs >= 0 && tcVal > 0) {
+        precioCompraUsdAuto = fmt(round4(ultimaBs / tcVal), 4);
+      }
       setLines((prev) => {
         const merged = prev.map((l) => {
           if (l.key !== key) return l;
@@ -489,13 +505,22 @@ export function IngresoCompraForm({
             repuesto: pr.repuesto ?? l.repuesto,
             precioVentaBs: pr.precio_venta_lista_bs ?? l.precioVentaBs,
             precioVentaUsd: pr.precio_venta_lista_usd ?? l.precioVentaUsd,
-            porcentajeUtilidad: pr.porcentaje_utilidad ?? l.porcentajeUtilidad,
+            porcentajeUtilidad: pctUtilidadGlobal,
             puntoTope: pr.punto_tope ?? l.puntoTope,
             imagenPreview: firstImg,
             imagenesText: data.imagenes.join("\n"),
+            ...(precioCompraUsdAuto
+              ? {
+                  precioCompraUsd: precioCompraUsdAuto,
+                  precioCompraBs:
+                    tcVal > 0
+                      ? fmt(round2((parseNumOrNull(precioCompraUsdAuto) ?? 0) * tcVal), 2)
+                      : l.precioCompraBs,
+                }
+              : {}),
           };
         });
-        return recalcPreciosLinea(pctUtilidadGlobal, pctFleteGlobal, merged);
+        return recalcPreciosLineas(pctFleteGlobal, merged);
       });
     } catch {
       /* ignore */
@@ -587,7 +612,7 @@ export function IngresoCompraForm({
         setErr(data.error ?? "Error al registrar");
         return;
       }
-      setMsg(`Compra #${data.compraId} registrada correctamente.`);
+      setMsg(`Compra #${data.compraId} pendiente. Confirmala en Listado compras.`);
       setLines([emptyLine()]);
       setPctFleteGlobal("0");
       setPctUtilidadGlobal("0");
@@ -634,7 +659,7 @@ export function IngresoCompraForm({
               <>
                 <CheckCircle2 className="mt-0.5 h-9 w-9 shrink-0 text-emerald-400" aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">Compra registrada</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">Pendiente de confirmar</p>
                   <p className="mt-1 text-lg font-bold leading-snug">{msg}</p>
                 </div>
               </>
@@ -736,7 +761,7 @@ export function IngresoCompraForm({
                 onChange={(e) => {
                   const v = e.target.value;
                   setPctFleteGlobal(v);
-                  setLines((prev) => recalcPreciosLinea(pctUtilidadGlobal, v, prev));
+                  setLines((prev) => recalcPreciosLineas(v, prev));
                 }}
                 className={inpNum}
                 disabled={pending}
@@ -753,7 +778,7 @@ export function IngresoCompraForm({
                 onChange={(e) => {
                   const v = e.target.value;
                   setPctUtilidadGlobal(v);
-                  setLines((prev) => recalcPreciosLinea(v, pctFleteGlobal, prev));
+                  setLines((prev) => recalcPreciosLineas(pctFleteGlobal, prev, v));
                 }}
                 className={inpNum}
                 disabled={pending || !tipoCambio}
@@ -828,6 +853,8 @@ export function IngresoCompraForm({
                               codigo={line.codigoLabel}
                               qrPayload={line.qrPayload}
                               descripcion={line.descripcion}
+                              medida={line.medida}
+                              repuesto={line.repuesto}
                               imagenesUrls={imagenesUrlsDesdeTexto(line.imagenesText)}
                               size="sm"
                             />
@@ -1017,10 +1044,10 @@ export function IngresoCompraForm({
                       <td className={cellPad}>
                         {line.productoId && resFila ? (
                           <>
-                            <p className="font-mono text-[12px] text-white">{fmt(resFila.totUsd, 4)}</p>
+                            <p className="font-mono text-[12px] text-white">{fmt(resFila.subUsd, 4)}</p>
                             <p className="font-mono text-[10px] text-slate-500">$us.</p>
                             <p className="mt-1 font-mono text-[10px] text-slate-400">
-                              {fmt(resFila.totBs, 2)} Bs.
+                              {fmt(resFila.subBs, 2)} Bs.
                             </p>
                           </>
                         ) : (
@@ -1063,19 +1090,11 @@ export function IngresoCompraForm({
             </div>
             <div className="text-right">
               <p className="text-[10px] font-semibold uppercase text-slate-500">Precio total Bs</p>
-              <p className="font-mono text-lg text-white">{fmt(resumenLineas.totalBs, 2)}</p>
-              <p className="text-[10px] text-slate-500">
-                Subt. {fmt(resumenLineas.sumSubBs, 2)} + flete ({resumenLineas.fletePct}%){" "}
-                {fmt(resumenLineas.fleteTotalBs, 2)}
-              </p>
+              <p className="font-mono text-lg text-white">{fmt(resumenLineas.sumSubBs, 2)}</p>
             </div>
             <div className="text-right">
               <p className="text-[10px] font-semibold uppercase text-slate-500">Precio total USD</p>
-              <p className="font-mono text-lg text-sky-200">{fmt(resumenLineas.totalUsd, 4)}</p>
-              <p className="text-[10px] text-slate-500">
-                Subt. {fmt(resumenLineas.sumSubUsd, 4)} + flete ({resumenLineas.fletePct}%){" "}
-                {fmt(resumenLineas.fleteTotalUsd, 4)}
-              </p>
+              <p className="font-mono text-lg text-sky-200">{fmt(resumenLineas.sumSubUsd, 4)}</p>
             </div>
             <button
               type="submit"

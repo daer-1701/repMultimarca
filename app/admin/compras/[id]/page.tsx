@@ -1,7 +1,10 @@
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
 import { CompraDetalleProductosTabla } from "@/app/admin/compras/_components/compra-detalle-productos-tabla";
+import { CompraEstadoAcciones } from "@/app/admin/compras/_components/compra-estado-acciones";
 import { ComprasNavTabs } from "@/app/admin/importacion/_components/compras-nav-tabs";
 import { getCompraDetalleAdmin } from "@/lib/data/compras-listado";
+import { badgeEstadoCompraClass, labelEstadoCompra } from "@/lib/format/estado-compra";
+import { buildFilterQueryString } from "@/lib/filtros/search-params";
 import { formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -24,11 +27,6 @@ function labelTipoPago(tipo: string): string {
   return tipo || "—";
 }
 
-function labelEstado(estado: string): string {
-  if (estado === "confirmada") return "Confirmada";
-  return estado || "—";
-}
-
 export default async function AdminCompraDetallePage({
   params,
   searchParams,
@@ -45,16 +43,11 @@ export default async function AdminCompraDetallePage({
   if (!detalle) notFound();
 
   const { header, lineas } = detalle;
-  const queryExtra = new URLSearchParams();
-  if (sp.desde?.trim()) queryExtra.set("desde", sp.desde.trim());
-  if (sp.hasta?.trim()) queryExtra.set("hasta", sp.hasta.trim());
-  if (sp.sucursal?.trim()) queryExtra.set("sucursal", sp.sucursal.trim());
-  const volverHref = queryExtra.toString() ? `/admin/compras?${queryExtra.toString()}` : "/admin/compras";
-
-  const fleteUsd =
-    header.tipoCambioSnapshot > 0
-      ? header.precioFleteTotalBs / header.tipoCambioSnapshot
-      : 0;
+  const volverHref = `/admin/compras${buildFilterQueryString({
+    desde: sp.desde?.trim(),
+    hasta: sp.hasta?.trim(),
+    sucursal: sp.sucursal?.trim(),
+  })}`;
 
   return (
     <AdminPageShell
@@ -91,19 +84,21 @@ export default async function AdminCompraDetallePage({
             ) : null}
             <p className="text-xs text-slate-500">
               T/C snapshot: <span className="font-mono text-slate-400">{header.tipoCambioSnapshot.toFixed(4)}</span>
-              {" · "}
-              Flete total: <span className="font-mono text-slate-400">{header.precioFleteTotalBs.toFixed(2)} Bs</span>
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-end gap-2">
-            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
-              {labelEstado(header.estado)}
-            </span>
+            {header.estado === "pendiente" ? (
+              <CompraEstadoAcciones compraId={header.id} />
+            ) : (
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badgeEstadoCompraClass(header.estado)}`}>
+                {labelEstadoCompra(header.estado)}
+              </span>
+            )}
             <p className="font-mono text-2xl font-semibold tabular-nums text-rose-100">
-              {header.totalBs.toFixed(2)} <span className="text-sm font-normal text-slate-400">Bs</span>
+              {header.subtotalBs.toFixed(2)} <span className="text-sm font-normal text-slate-400">Bs</span>
             </p>
             <p className="font-mono text-lg font-semibold tabular-nums text-sky-200/90">
-              {header.totalUsd.toFixed(4)} <span className="text-sm font-normal text-slate-400">USD</span>
+              {header.subtotalUsd.toFixed(4)} <span className="text-sm font-normal text-slate-400">USD</span>
             </p>
           </div>
         </div>
@@ -116,22 +111,10 @@ export default async function AdminCompraDetallePage({
         </div>
 
         <div className="border-t border-white/10 bg-black/15 px-4 py-3 text-xs text-slate-500 sm:px-5">
-          Subtotal:{" "}
+          Total:{" "}
           <span className="font-mono text-slate-300">{header.subtotalBs.toFixed(2)} Bs</span>
           {" · "}
           <span className="font-mono text-sky-200/80">{header.subtotalUsd.toFixed(4)} USD</span>
-          {" · "}
-          Flete: <span className="font-mono text-slate-300">{header.precioFleteTotalBs.toFixed(2)} Bs</span>
-          {fleteUsd > 0 ? (
-            <>
-              {" · "}
-              <span className="font-mono text-sky-200/80">{fleteUsd.toFixed(4)} USD</span>
-            </>
-          ) : null}
-          {" · "}
-          Total: <span className="font-mono text-slate-200">{header.totalBs.toFixed(2)} Bs</span>
-          {" · "}
-          <span className="font-mono text-sky-100">{header.totalUsd.toFixed(4)} USD</span>
         </div>
       </article>
 

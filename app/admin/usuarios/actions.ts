@@ -2,13 +2,10 @@
 
 import { getAdminSession } from "@/lib/auth/admin-session";
 import * as repo from "@/lib/data/usuarios";
+import { redirectWithError } from "@/lib/server-actions/redirect-with-error";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-
-function q(msg: string, path: string) {
-  redirect(`${path}?error=${encodeURIComponent(msg)}`);
-}
 
 export async function createUsuarioAction(formData: FormData) {
   const admin = await getAdminSession();
@@ -25,24 +22,24 @@ export async function createUsuarioAction(formData: FormData) {
   const activo = String(formData.get("activo") ?? "1") === "1";
 
   if (!nombre_completo || !username || !password) {
-    q("Completá nombre, usuario y contraseña.", "/admin/usuarios/nueva");
+    redirectWithError("Completá nombre, usuario y contraseña.", "/admin/usuarios/nueva");
   }
   if (password.length < 6) {
-    q("La contraseña debe tener al menos 6 caracteres.", "/admin/usuarios/nueva");
+    redirectWithError("La contraseña debe tener al menos 6 caracteres.", "/admin/usuarios/nueva");
   }
   if (![1, 2, 3].includes(rol_id)) {
-    q("Rol inválido.", "/admin/usuarios/nueva");
+    redirectWithError("Rol inválido.", "/admin/usuarios/nueva");
   }
   if (rol_id === 1 && sucursal_id !== null) {
-    q("El administrador no debe tener sucursal asignada.", "/admin/usuarios/nueva");
+    redirectWithError("El administrador no debe tener sucursal asignada.", "/admin/usuarios/nueva");
   }
   if (rol_id !== 1 && (!Number.isFinite(sucursal_id) || sucursal_id === null || sucursal_id <= 0)) {
-    q("Cajero y vendedor requieren sucursal.", "/admin/usuarios/nueva");
+    redirectWithError("Cajero y vendedor requieren sucursal.", "/admin/usuarios/nueva");
   }
 
   const dup = await repo.countUsername(username);
   if (dup > 0) {
-    q("Ese nombre de usuario ya existe.", "/admin/usuarios/nueva");
+    redirectWithError("Ese nombre de usuario ya existe.", "/admin/usuarios/nueva");
   }
 
   const password_hash = bcrypt.hashSync(password, 12);
@@ -66,7 +63,7 @@ export async function updateUsuarioAction(formData: FormData) {
 
   const id = Number(formData.get("id"));
   if (!Number.isFinite(id) || id <= 0) {
-    q("ID inválido.", "/admin/usuarios");
+    redirectWithError("ID inválido.", "/admin/usuarios");
   }
 
   const nombre_completo = String(formData.get("nombre_completo") ?? "").trim();
@@ -78,30 +75,30 @@ export async function updateUsuarioAction(formData: FormData) {
   const activo = String(formData.get("activo") ?? "1") === "1";
 
   if (!nombre_completo || !username) {
-    q("Nombre y usuario son obligatorios.", `/admin/usuarios/${id}`);
+    redirectWithError("Nombre y usuario son obligatorios.", `/admin/usuarios/${id}`);
   }
   if (![1, 2, 3].includes(rol_id)) {
-    q("Rol inválido.", `/admin/usuarios/${id}`);
+    redirectWithError("Rol inválido.", `/admin/usuarios/${id}`);
   }
   if (rol_id === 1 && sucursal_id !== null) {
-    q("El administrador no debe tener sucursal asignada.", `/admin/usuarios/${id}`);
+    redirectWithError("El administrador no debe tener sucursal asignada.", `/admin/usuarios/${id}`);
   }
   if (rol_id !== 1 && (!Number.isFinite(sucursal_id) || sucursal_id === null || sucursal_id <= 0)) {
-    q("Cajero y vendedor requieren sucursal.", `/admin/usuarios/${id}`);
+    redirectWithError("Cajero y vendedor requieren sucursal.", `/admin/usuarios/${id}`);
   }
 
   const dup = await repo.countUsername(username, id);
   if (dup > 0) {
-    q("Ese nombre de usuario ya está en uso.", `/admin/usuarios/${id}`);
+    redirectWithError("Ese nombre de usuario ya está en uso.", `/admin/usuarios/${id}`);
   }
 
   const existing = await repo.getUsuario(id);
   if (!existing) {
-    q("Usuario no encontrado.", "/admin/usuarios");
+    redirectWithError("Usuario no encontrado.", "/admin/usuarios");
   }
 
   if (password && password.length < 6) {
-    q("La contraseña debe tener al menos 6 caracteres.", `/admin/usuarios/${id}`);
+    redirectWithError("La contraseña debe tener al menos 6 caracteres.", `/admin/usuarios/${id}`);
   }
 
   await repo.updateUsuario(id, {
@@ -148,5 +145,49 @@ export async function setUsuarioActivoAction(formData: FormData) {
   await repo.updateUsuarioActivo(id, activo);
   revalidatePath("/admin/usuarios");
   revalidatePath(`/admin/usuarios/${id}`);
+  redirect("/admin/usuarios");
+}
+
+export async function deleteUsuarioAction(formData: FormData) {
+  const admin = await getAdminSession();
+  if (!admin) {
+    redirect("/login");
+  }
+
+  const id = Number(formData.get("id"));
+  if (!Number.isFinite(id) || id <= 0) {
+    redirect(`/admin/usuarios?error=${encodeURIComponent("Usuario inválido.")}`);
+  }
+  if (id === admin.userId) {
+    redirect(`/admin/usuarios?error=${encodeURIComponent("No podés eliminarte a vos mismo.")}`);
+  }
+
+  const existing = await repo.getUsuario(id);
+  if (!existing) {
+    redirect(`/admin/usuarios?error=${encodeURIComponent("Usuario no encontrado.")}`);
+  }
+
+  if (existing.rol_id === 1) {
+    const otros = await repo.countAdmins(id);
+    if (otros < 1) {
+      redirect(
+        `/admin/usuarios?error=${encodeURIComponent("No se puede eliminar el último administrador.")}`
+      );
+    }
+  }
+
+  const result = await repo.deleteUsuario(id);
+  if (!result.ok) {
+    if (result.reason === "in_use") {
+      redirect(
+        `/admin/usuarios?error=${encodeURIComponent(
+          "No se puede eliminar: el usuario tiene ventas, compras u otros registros. Desactivalo para que no pueda entrar."
+        )}`
+      );
+    }
+    redirect(`/admin/usuarios?error=${encodeURIComponent("No se pudo eliminar el usuario.")}`);
+  }
+
+  revalidatePath("/admin/usuarios");
   redirect("/admin/usuarios");
 }

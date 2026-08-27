@@ -76,6 +76,7 @@ export async function POST(request: Request) {
   }
 
   revalidatePath("/admin/bajas-inventario");
+  revalidatePath("/admin/bajas-inventario/historial");
   revalidatePath("/admin/productos");
   revalidatePath("/admin/reportes");
   return NextResponse.json({ ok: true, referenciaId: res.referenciaId });

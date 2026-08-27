@@ -16,6 +16,12 @@ function requiredEnv(name: string): string {
 
 function createPool(): mysql.Pool {
   const ssl = getMysqlSslOptions();
+  /** En prod pocos usuarios: 5 conexiones bastan; en local se mantiene 10. */
+  const defaultLimit = process.env.NODE_ENV === "production" ? "5" : "10";
+  const connectionLimit = Math.max(
+    1,
+    Math.min(20, Number(process.env.DATABASE_POOL_LIMIT ?? defaultLimit) || Number(defaultLimit))
+  );
 
   return mysql.createPool({
     host: requiredEnv("DATABASE_HOST"),
@@ -24,7 +30,10 @@ function createPool(): mysql.Pool {
     password: requiredEnv("DATABASE_PASSWORD"),
     database: requiredEnv("DATABASE_NAME"),
     waitForConnections: true,
-    connectionLimit: Number(process.env.DATABASE_POOL_LIMIT ?? "10"),
+    connectionLimit,
+    /** Evita acumular conexiones idle en RAM; no corta trabajo activo. */
+    maxIdle: Math.min(2, connectionLimit),
+    idleTimeout: Number(process.env.DATABASE_POOL_IDLE_TIMEOUT_MS ?? "60000"),
     queueLimit: 0,
     enableKeepAlive: true,
     keepAliveInitialDelay: 0,

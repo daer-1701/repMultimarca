@@ -4,6 +4,7 @@ import { VentaDetalleProductosTabla } from "@/app/vendedor/_components/venta-det
 import { formatDateTimeMysqlBolivia, formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
 import type { VentaDetalleProductoRow } from "@/lib/data/ventas-vendedor";
 import { openNotaEntregaPrint } from "@/lib/reportes/nota-entrega-html";
+import { openNotaVentaPrint } from "@/lib/reportes/nota-venta-html";
 import { CheckCircle2, Loader2, Printer, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -36,127 +37,31 @@ function labelPago(tipo: "efectivo" | "qr" | "tarjeta"): string {
   return "Tarjeta";
 }
 
-function escHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function imprimirHtml(docHtml: string, onErr: (msg: string) => void) {
-  if (typeof document === "undefined") return;
-  const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
-  const objectUrl = URL.createObjectURL(blob);
-  const w = globalThis.window?.open(objectUrl, "_blank");
-  if (!w) {
-    URL.revokeObjectURL(objectUrl);
-    onErr("No se pudo abrir la ventana de impresión (¿bloqueador de ventanas?).");
-    return;
-  }
-  const teardown = () => {
-    try {
-      URL.revokeObjectURL(objectUrl);
-    } catch {
-      /* ignore */
-    }
-    try {
-      w.close();
-    } catch {
-      /* ignore */
-    }
-  };
-  w.addEventListener("afterprint", () => globalThis.setTimeout(teardown, 200), { once: true });
-  const doPrint = () => {
-    try {
-      w.focus();
-      w.print();
-    } catch {
-      onErr("No se pudo abrir el cuadro de impresión.");
-      teardown();
-    }
-  };
-  if (w.document.readyState === "complete") {
-    globalThis.setTimeout(doPrint, 120);
-  } else {
-    w.addEventListener("load", () => globalThis.setTimeout(doPrint, 120), { once: true });
-  }
-}
-
-function buildNotaVentaHtml(input: {
+function imprimirNotaVentaContado(input: {
   detalle: VentaDetalle;
   tipoPago: "efectivo" | "qr" | "tarjeta";
   sucursalNombre: string;
   cajeroUsername: string;
-}): string {
-  const fechaImp = escHtml(new Date().toLocaleString("es-BO", formatoMostrarFechaHoraBo));
-  const filas = input.detalle.lineas
-    .map(
-      (ln) => `<tr>
-      <td class="mono">${escHtml(ln.codigo)}</td>
-      <td>${escHtml(ln.nombre)}${ln.medida && ln.medida !== "—" ? ` <span class="muted">(${escHtml(ln.medida)})</span>` : ""}</td>
-      <td class="num mono">${ln.cantidad}</td>
-      <td class="num mono">${ln.precioUnitarioBs.toFixed(2)}</td>
-      <td class="num mono">${ln.totalLineaBs.toFixed(2)}</td>
-    </tr>`
-    )
-    .join("");
-
-  const clienteBlock =
-    input.detalle.clienteNombre || input.detalle.clienteNit
-      ? `<div class="block">
-          ${input.detalle.clienteNombre ? `<p>Cliente: ${escHtml(input.detalle.clienteNombre)}</p>` : ""}
-          ${input.detalle.clienteNit ? `<p class="mono">NIT: ${escHtml(input.detalle.clienteNit)}</p>` : ""}
-        </div>`
-      : "";
-
-  return `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <title>Nota de venta</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { font-family: system-ui, sans-serif; font-size: 11px; line-height: 1.35; color: #0f172a; margin: 10mm 12mm; }
-    h1 { font-size: 16px; margin: 0 0 4px; }
-    .sub { font-size: 10px; color: #475569; }
-    .block { margin: 8px 0; padding-bottom: 8px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 10px; }
-    th, td { border: 1px solid #94a3b8; padding: 4px 6px; vertical-align: top; }
-    th { background: #f1f5f9; text-align: left; }
-    .num { text-align: right; }
-    .mono { font-family: ui-monospace, monospace; }
-    .muted { color: #64748b; }
-    .total { margin-top: 12px; display: flex; justify-content: space-between; border-top: 2px solid #0f172a; padding-top: 8px; font-weight: 700; }
-    @media print { body { margin: 0; } }
-  </style>
-</head>
-<body>
-  <h1>Nota de venta</h1>
-  <p class="sub mono">Tipo nota: proforma_1</p>
-  <p class="sub"><strong>${escHtml(input.sucursalNombre)}</strong></p>
-  <p class="sub mono">${fechaImp}</p>
-  <p class="sub">Vendedor: ${escHtml(input.detalle.vendedorNombre)} · Cajero: ${escHtml(input.cajeroUsername)}</p>
-  ${clienteBlock}
-  <p class="sub"><strong>Forma de pago:</strong> ${escHtml(labelPago(input.tipoPago))}</p>
-  <table>
-    <thead>
-      <tr>
-        <th>Código</th>
-        <th>Descripción</th>
-        <th class="num">Cant.</th>
-        <th class="num">P. unit. Bs</th>
-        <th class="num">Subt. Bs</th>
-      </tr>
-    </thead>
-    <tbody>${filas}</tbody>
-  </table>
-  <div class="total">
-    <span>TOTAL</span>
-    <span class="mono">${input.detalle.totalBs.toFixed(2)} Bs</span>
-  </div>
-</body>
-</html>`;
+}): { ok: true } | { ok: false; message: string } {
+  return openNotaVentaPrint({
+    ventaId: input.detalle.id,
+    sucursalNombre: input.sucursalNombre,
+    fecha: input.detalle.fecha,
+    clienteNombre: input.detalle.clienteNombre,
+    clienteNit: input.detalle.clienteNit,
+    vendedorNombre: input.detalle.vendedorNombre,
+    cajeroUsername: input.cajeroUsername,
+    tipoPagoLabel: labelPago(input.tipoPago),
+    totalBs: input.detalle.totalBs,
+    lineas: input.detalle.lineas.map((ln) => ({
+      codigo: ln.codigo,
+      nombre: ln.nombre,
+      medida: ln.medida,
+      cantidad: ln.cantidad,
+      precioUnitarioBs: ln.precioUnitarioBs,
+      totalLineaBs: ln.totalLineaBs,
+    })),
+  });
 }
 
 export function CobrosVendedorPanel({
@@ -182,6 +87,11 @@ export function CobrosVendedorPanel({
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [ultimaNotaVentaId, setUltimaNotaVentaId] = useState<number | null>(null);
   const [reimprimiendo, setReimprimiendo] = useState(false);
+  const [imprimirTicketContado, setImprimirTicketContado] = useState(false);
+  const [ultimaVentaContado, setUltimaVentaContado] = useState<{
+    detalle: VentaDetalle;
+    tipoPago: "efectivo" | "qr" | "tarjeta";
+  } | null>(null);
 
   const esCreditoPendiente = detalle?.tipoPago === "credito";
 
@@ -200,14 +110,14 @@ export function CobrosVendedorPanel({
         setMsg({ type: "err", text: data.error ?? "No se pudo reimprimir la nota." });
         return;
       }
-      const pr = openNotaEntregaPrint(data.nota);
+      const pr = openNotaEntregaPrint(data.nota, { copias: 2 });
       if (!pr.ok) {
         setMsg({ type: "err", text: pr.message });
         return;
       }
       setMsg({
         type: "ok",
-        text: `Reimprimiendo Nota de entrega de la venta #${ventaId}.`,
+        text: `Reimprimiendo Nota de entrega #${ventaId} (2 copias).`,
       });
     } catch {
       setMsg({ type: "err", text: "Error de red al reimprimir." });
@@ -317,20 +227,40 @@ export function CobrosVendedorPanel({
           observacion: observacionCredito.trim() || null,
         }),
       });
-      const data = (await res.json()) as { error?: string; nota?: Parameters<typeof openNotaEntregaPrint>[0] };
+      const data = (await res.json()) as {
+        error?: string;
+        nota?: Parameters<typeof openNotaEntregaPrint>[0] | null;
+        warning?: string | null;
+      };
       if (!res.ok) {
         setMsg({ type: "err", text: data.error ?? "No se pudo registrar la entrega." });
         return;
       }
+      let printOk = true;
+      let printMsg: string | null = null;
       if (data.nota) {
-        const pr = openNotaEntregaPrint(data.nota);
-        if (!pr.ok) setMsg({ type: "err", text: pr.message });
+        const pr = openNotaEntregaPrint(data.nota, { copias: 2 });
+        if (!pr.ok) {
+          printOk = false;
+          printMsg = pr.message;
+        }
+      } else if (data.warning) {
+        printOk = false;
+        printMsg = data.warning;
       }
       setUltimaNotaVentaId(detalle.id);
-      setMsg({
-        type: "ok",
-        text: `Venta #${detalle.id} entregada a crédito. Pago único en caja dentro de 1 mes.`,
-      });
+      setUltimaVentaContado(null);
+      if (!printOk) {
+        setMsg({
+          type: "err",
+          text: `Venta #${detalle.id} entregada a crédito, pero falló la impresión: ${printMsg ?? "error"}. Usá Reimprimir.`,
+        });
+      } else {
+        setMsg({
+          type: "ok",
+          text: `Venta #${detalle.id} entregada a crédito. Se imprimieron 2 copias (local + cliente).`,
+        });
+      }
       setDetalleId(null);
       setDetalle(null);
       setObservacionCredito("");
@@ -359,18 +289,34 @@ export function CobrosVendedorPanel({
       }
       const snapshot = detalle;
       const pago = tipoPago;
-      imprimirHtml(
-        buildNotaVentaHtml({
+      let printFailed: string | null = null;
+      if (imprimirTicketContado) {
+        const pr = imprimirNotaVentaContado({
           detalle: snapshot,
           tipoPago: pago,
           sucursalNombre,
           cajeroUsername,
-        }),
-        (err) => setMsg({ type: "err", text: err })
-      );
-      setMsg({ type: "ok", text: `Venta #${snapshot.id} cobrada (${labelPago(pago)}).` });
+        });
+        if (!pr.ok) printFailed = pr.message;
+      }
+      setUltimaVentaContado({ detalle: snapshot, tipoPago: pago });
+      setUltimaNotaVentaId(null);
+      if (printFailed) {
+        setMsg({
+          type: "err",
+          text: `Venta #${snapshot.id} cobrada (${labelPago(pago)}), pero falló la impresión: ${printFailed}. Usá Reimprimir.`,
+        });
+      } else {
+        setMsg({
+          type: "ok",
+          text: imprimirTicketContado
+            ? `Venta #${snapshot.id} cobrada (${labelPago(pago)}).`
+            : `Venta #${snapshot.id} cobrada (${labelPago(pago)}). Podés imprimir el ticket si lo necesitás.`,
+        });
+      }
       setDetalleId(null);
       setDetalle(null);
+      setImprimirTicketContado(false);
       void cargarLista();
     } catch {
       setMsg({ type: "err", text: "Error de red al cobrar." });
@@ -447,7 +393,25 @@ export function CobrosVendedorPanel({
               ) : (
                 <Printer className="h-3.5 w-3.5" />
               )}
-              Reimprimir nota de entrega #{ultimaNotaVentaId}
+              Reimprimir nota de entrega #{ultimaNotaVentaId} (2 copias)
+            </button>
+          ) : null}
+          {msg.type === "ok" && ultimaVentaContado != null ? (
+            <button
+              type="button"
+              onClick={() => {
+                const pr = imprimirNotaVentaContado({
+                  detalle: ultimaVentaContado.detalle,
+                  tipoPago: ultimaVentaContado.tipoPago,
+                  sucursalNombre,
+                  cajeroUsername,
+                });
+                if (!pr.ok) setMsg({ type: "err", text: pr.message });
+              }}
+              className="mt-3 inline-flex items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-50 hover:bg-emerald-500/25"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Imprimir ticket venta #{ultimaVentaContado.detalle.id}
             </button>
           ) : null}
         </div>
@@ -637,7 +601,8 @@ export function CobrosVendedorPanel({
                         className="mt-1 w-full max-w-md rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-sm text-white"
                       />
                       <p className="mt-2 text-xs text-amber-200/80">
-                        Al confirmar se imprime la Nota de entrega. El cliente tiene 1 mes para pagar en Créditos.
+                        Al confirmar se imprimen 2 copias de la Nota de entrega (local + cliente). El cliente
+                        tiene 1 mes para pagar en Créditos.
                       </p>
                     </div>
                     <button
@@ -647,28 +612,39 @@ export function CobrosVendedorPanel({
                       className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-amber-500 px-6 py-3.5 text-base font-semibold text-slate-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-50 sm:w-auto sm:min-w-[220px]"
                     >
                       {entregando ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-                      Entregar e imprimir
+                      Entregar e imprimir ×2
                     </button>
                   </>
                 ) : (
                   <>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                      <label
-                        htmlFor="cobro-tipo-pago"
-                        className="text-sm font-semibold uppercase tracking-wide text-slate-400"
-                      >
-                        Forma de pago
+                    <div className="flex min-w-0 flex-1 flex-col gap-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                        <label
+                          htmlFor="cobro-tipo-pago"
+                          className="text-sm font-semibold uppercase tracking-wide text-slate-400"
+                        >
+                          Forma de pago
+                        </label>
+                        <select
+                          id="cobro-tipo-pago"
+                          className="min-w-[11rem] rounded-xl border border-white/15 bg-slate-900 px-4 py-3 text-base text-white outline-none focus:border-emerald-500/40"
+                          value={tipoPago}
+                          onChange={(e) => setTipoPago(e.target.value as typeof tipoPago)}
+                        >
+                          <option value="efectivo">Efectivo</option>
+                          <option value="qr">QR</option>
+                          <option value="tarjeta">Tarjeta</option>
+                        </select>
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={imprimirTicketContado}
+                          onChange={(e) => setImprimirTicketContado(e.target.checked)}
+                          className="rounded border-white/20 bg-slate-900 text-emerald-500"
+                        />
+                        Imprimir ticket al confirmar (opcional)
                       </label>
-                      <select
-                        id="cobro-tipo-pago"
-                        className="min-w-[11rem] rounded-xl border border-white/15 bg-slate-900 px-4 py-3 text-base text-white outline-none focus:border-emerald-500/40"
-                        value={tipoPago}
-                        onChange={(e) => setTipoPago(e.target.value as typeof tipoPago)}
-                      >
-                        <option value="efectivo">Efectivo</option>
-                        <option value="qr">QR</option>
-                        <option value="tarjeta">Tarjeta</option>
-                      </select>
                     </div>
                     <button
                       type="button"

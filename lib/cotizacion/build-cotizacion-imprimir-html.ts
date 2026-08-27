@@ -1,4 +1,5 @@
 import { formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
+import { descripcionCortaParaImpresion } from "@/lib/impresion-descripcion-corta";
 
 export type CotizacionLineaImpresion = {
   codigoPieza: string;
@@ -54,7 +55,7 @@ export function buildCotizacionImprimirHtml(input: BuildCotizacionImprimirHtmlIn
       return `<tr>
           <td style="padding:10px 12px;border:1px solid #ccc">${escHtml(pieza)}</td>
           <td style="padding:10px 12px;border:1px solid #ccc">${escHtml(med)}</td>
-          <td style="padding:10px 12px;border:1px solid #ccc">${escHtml(ln.nombre)}</td>
+          <td style="padding:10px 12px;border:1px solid #ccc">${escHtml(descripcionCortaParaImpresion(ln.nombre))}</td>
           <td style="padding:10px 12px;border:1px solid #ccc;text-align:right;font-variant-numeric:tabular-nums">${ln.cantidad}</td>
           <td style="padding:10px 12px;border:1px solid #ccc;text-align:right;font-variant-numeric:tabular-nums">${ln.precioUnitarioBs.toFixed(2)}</td>
           <td style="padding:10px 12px;border:1px solid #ccc;text-align:right;font-variant-numeric:tabular-nums">${ln.totalLineaBs.toFixed(2)}</td>

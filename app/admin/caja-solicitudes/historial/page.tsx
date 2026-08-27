@@ -7,34 +7,14 @@ import {
   type CajaSolicitudTipo,
 } from "@/lib/data/caja-solicitudes";
 import { listSucursales } from "@/lib/data/sucursales";
-import {
-  formatDateTimeMysqlBolivia,
-  formatoMostrarFechaHoraBo,
-  parseIsoDateOnly,
-} from "@/lib/fecha-bolivia";
+import { formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
+import { resolveAdminListadoFiltro } from "@/lib/filtros/search-params";
+import { fmtBs } from "@/lib/format/moneda";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Historial solicitudes de caja",
 };
-
-function restarDiasIso(iso: string, dias: number): string {
-  const p = parseIsoDateOnly(iso);
-  if (!p) return iso;
-  const [y, m, d] = p.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() - dias);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getUTCDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
-}
-
-function parseSucursalFiltro(raw: string | undefined): number | null {
-  if (!raw?.trim()) return null;
-  const n = Number(raw.trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
 
 function parseEstadoFiltro(raw: string | undefined): CajaSolicitudEstado | "todas" {
   const s = raw?.trim().toLowerCase();
@@ -70,10 +50,6 @@ function labelTipo(tipo: string): string {
   return tipo || "—";
 }
 
-function fmtBs(n: number) {
-  return (Math.round(Number(n) * 100) / 100).toFixed(2);
-}
-
 function fmtFecha(raw: string | null | undefined) {
   if (!raw?.trim()) return "—";
   const d = new Date(raw);
@@ -96,39 +72,17 @@ export default async function AdminCajaSolicitudesHistorialPage({
   const sucursalesRaw = await listSucursales();
   const sucursales = sucursalesRaw.filter((s) => s.estado === "activo").sort((a, b) => a.id - b.id);
 
-  const hoy = formatDateTimeMysqlBolivia(new Date()).slice(0, 10);
-  const desdeParam = sp.desde?.trim() || "";
-  const hastaParam = sp.hasta?.trim() || "";
-  const sucursalParam = sp.sucursal?.trim() || "";
   const estadoParam = sp.estado?.trim() || "";
   const tipoParam = sp.tipo?.trim() || "";
-
-  const desdeParsed = desdeParam ? parseIsoDateOnly(desdeParam) : null;
-  const hastaParsed = hastaParam ? parseIsoDateOnly(hastaParam) : null;
-  const sucursalParsed = parseSucursalFiltro(sucursalParam);
   const estadoFiltro = parseEstadoFiltro(estadoParam || undefined);
   const tipoFiltro = parseTipoFiltro(tipoParam || undefined);
 
-  let filtroError: string | null = null;
-  if (desdeParam && !desdeParsed) filtroError = "La fecha «Desde» no es válida.";
-  else if (hastaParam && !hastaParsed) filtroError = "La fecha «Hasta» no es válida.";
-  else if (sucursalParam && !sucursalParsed) filtroError = "La sucursal elegida no es válida.";
+  const filtro = resolveAdminListadoFiltro(sp);
+  const { filtroError, apiDesde, apiHasta, apiSucursal, fDesde, fHasta } = filtro;
 
-  let fDesde = desdeParsed;
-  let fHasta = hastaParsed;
-  if (fDesde && !fHasta) fHasta = fDesde;
-  if (!fDesde && fHasta) fDesde = fHasta;
-  if (fDesde && fHasta && fDesde > fHasta) {
-    const t = fDesde;
-    fDesde = fHasta;
-    fHasta = t;
-  }
-
-  const useFiltroExplicito = Boolean(desdeParam || hastaParam || sucursalParam || estadoParam || tipoParam);
-  const useFiltro = Boolean(fDesde && fHasta && !filtroError);
-  const apiDesde = useFiltro ? fDesde! : restarDiasIso(hoy, 29);
-  const apiHasta = useFiltro ? fHasta! : hoy;
-  const apiSucursal = filtroError ? null : sucursalParsed;
+  const useFiltroExplicito = Boolean(
+    filtro.desdeParam || filtro.hastaParam || filtro.sucursalParam || estadoParam || tipoParam
+  );
 
   const historialOpts = {
     fechaDesde: apiDesde,

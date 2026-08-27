@@ -1,5 +1,6 @@
 import { AdminButtonLink } from "@/app/admin/_components/admin-button-link";
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { EliminarSucursalButton } from "@/app/admin/sucursales/_components/eliminar-sucursal-button";
 import { listSucursales } from "@/lib/data/sucursales";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -8,14 +9,20 @@ export const metadata: Metadata = {
   title: "Sucursales",
 };
 
-export default async function AdminSucursalesPage() {
+export default async function AdminSucursalesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
   const rows = await listSucursales();
+  const sp = await searchParams;
 
   return (
     <AdminPageShell
       title="Sucursales"
-      description="Alta y edición de tiendas. El estado inactivo evita uso operativo sin borrar datos."
+      description="Alta, edición y baja de tiendas. El estado inactivo evita uso operativo sin borrar datos."
       actions={<AdminButtonLink href="/admin/sucursales/nueva">Nueva sucursal</AdminButtonLink>}
+      error={sp.error}
     >
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-slate-900/40">
         <table className="w-full text-left text-sm">
@@ -51,12 +58,15 @@ export default async function AdminSucursalesPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <Link
-                      href={`/admin/sucursales/${s.id}`}
-                      className="text-rose-400 hover:text-rose-300 hover:underline"
-                    >
-                      Editar
-                    </Link>
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      <Link
+                        href={`/admin/sucursales/${s.id}`}
+                        className="text-rose-400 hover:text-rose-300 hover:underline"
+                      >
+                        Editar
+                      </Link>
+                      <EliminarSucursalButton sucursalId={s.id} nombre={s.nombre} />
+                    </div>
                   </td>
                 </tr>
               ))

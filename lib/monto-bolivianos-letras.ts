@@ -44,6 +44,20 @@ const DECENAS = [
   "noventa",
 ];
 
+/** 100–900: formas irregulares (quinientos, setecientos, novecientos). */
+const CENTENAS = [
+  "",
+  "ciento",
+  "doscientos",
+  "trescientos",
+  "cuatrocientos",
+  "quinientos",
+  "seiscientos",
+  "setecientos",
+  "ochocientos",
+  "novecientos",
+];
+
 function numeroEnLetras(n: number): string {
   if (n < 20) return UNIDADES[n] ?? String(n);
   if (n < 100) {
@@ -59,8 +73,8 @@ function numeroEnLetras(n: number): string {
   if (n < 1000) {
     const c = Math.floor(n / 100);
     const r = n % 100;
-    const cien =
-      c === 1 ? (r === 0 ? "cien" : "ciento") : c === 5 && r === 0 ? "quinientos" : `${UNIDADES[c]}cientos`;
+    if (c === 1 && r === 0) return "cien";
+    const cien = CENTENAS[c] ?? `${UNIDADES[c]}cientos`;
     return r === 0 ? cien : `${cien} ${numeroEnLetras(r)}`;
   }
   if (n < 1_000_000) {

@@ -125,7 +125,7 @@ export function CreditosCajeroPanel() {
         setDocPrintErr(data.error ?? "No se pudo cargar la nota de entrega.");
         return;
       }
-      const pr = openNotaEntregaPrint(data.nota);
+      const pr = openNotaEntregaPrint(data.nota, { copias: 2 });
       if (!pr.ok) setDocPrintErr(pr.message);
     } catch {
       setDocPrintErr("Error de red al reimprimir la nota.");

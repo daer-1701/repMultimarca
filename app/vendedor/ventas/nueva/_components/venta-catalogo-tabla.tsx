@@ -6,19 +6,21 @@ import { ShoppingCart } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const COL_MIN = 40;
-/** Columnas fijas antes de sucursales: Img/QR … Precio Tope */
-const FIXED_COLS = 9;
+/** Columnas fijas antes de sucursales, sin Precio Tope. */
+const FIXED_CORE = 10;
 
-/** Anchos iniciales: 9 fijas + N sucursales + Total [+ Acción] */
-function defaultColWidths(numSucursales: number, conAccion: boolean): number[] {
-  const base = [88, 88, 72, 220, 80, 80, 88, 88, 72];
-  const porSuc = 88;
-  const tail = conAccion ? [64, 104] : [64];
+function defaultColWidths(numSucursales: number, conAccion: boolean, topeAlFinal: boolean): number[] {
+  const base = topeAlFinal
+    ? [88, 88, 120, 360, 60, 80, 80, 52, 88, 88]
+    : [88, 88, 120, 360, 60, 80, 80, 52, 88, 88, 72];
+  const porSuc = 52;
+  const mid = conAccion ? [64, 104] : [64];
+  const tail = topeAlFinal ? [...mid, 88] : mid;
   return [...base, ...Array(Math.max(0, numSucursales)).fill(porSuc), ...tail];
 }
 
-const cellPad =
-  "border-b border-amber-500/15 border-r border-amber-500/20 px-2 py-2 align-middle text-xs";
+const cellPad = "px-2 py-1.5";
+const borderR = "border-r border-amber-500/35";
 
 function fmtMoneda(s: string | null, dec: number): string {
   if (s == null || s === "") return "—";
@@ -46,6 +48,8 @@ export function VentaCatalogoTabla({
   onAgregar,
   /** Cotizaciones: se puede agregar aunque no haya stock en la sucursal. */
   permitirSinStock = false,
+  /** En catálogo de consulta: Precio Tope va al final. */
+  precioTopeAlFinal = false,
 }: {
   miSucursalId: number;
   sucursales: { id: number; nombre: string }[];
@@ -55,19 +59,28 @@ export function VentaCatalogoTabla({
   sinConsulta: boolean;
   onAgregar?: (row: VentaCatalogoApiRow) => void;
   permitirSinStock?: boolean;
+  precioTopeAlFinal?: boolean;
 }) {
   const mostrarAccion = onAgregar != null;
   const nSuc = sucursales.length;
-  const nCols = FIXED_COLS + nSuc + 1 + (mostrarAccion ? 1 : 0);
-  const sucStart = FIXED_COLS;
-  const totalCol = FIXED_COLS + nSuc;
+  const fixedCols = precioTopeAlFinal ? FIXED_CORE : FIXED_CORE + 1;
+  const nCols = fixedCols + nSuc + 1 + (mostrarAccion ? 1 : 0) + (precioTopeAlFinal ? 1 : 0);
+  const sucStart = fixedCols;
+  const totalCol = fixedCols + nSuc;
   const accionCol = mostrarAccion ? totalCol + 1 : -1;
+  const topeCol = precioTopeAlFinal
+    ? (mostrarAccion ? accionCol + 1 : totalCol + 1)
+    : FIXED_CORE;
 
-  const [colWidths, setColWidths] = useState<number[]>(() => defaultColWidths(nSuc, mostrarAccion));
+  const [colWidths, setColWidths] = useState<number[]>(() =>
+    defaultColWidths(nSuc, mostrarAccion, precioTopeAlFinal)
+  );
 
   useEffect(() => {
-    setColWidths((prev) => (prev.length === nCols ? prev : defaultColWidths(nSuc, mostrarAccion)));
-  }, [nCols, nSuc, mostrarAccion]);
+    setColWidths((prev) =>
+      prev.length === nCols ? prev : defaultColWidths(nSuc, mostrarAccion, precioTopeAlFinal)
+    );
+  }, [nCols, nSuc, mostrarAccion, precioTopeAlFinal]);
 
   const resizeDragRef = useRef<{ index: number; startX: number; startWidth: number } | null>(null);
   const columnResizeMoveRef = useRef<(e: MouseEvent) => void>(() => {});
@@ -149,20 +162,23 @@ export function VentaCatalogoTabla({
       if (i === 1) return "Código";
       if (i === 2) return "Medida";
       if (i === 3) return "Nombre";
-      if (i === 4) return "Marca";
+      if (i === 4) return "Repuesto";
       if (i === 5) return "Procedencia";
-      if (i === 6) return "Unidad";
-      if (i === 7) return "Precio Lista";
-      if (i === 8) return "Precio Tope";
+      if (i === 6) return "Marca";
+      if (i === 7) return "Unidad";
+      if (i === 8) return "P. venta USD";
+      if (i === 9) return "Precio Lista";
+      if (!precioTopeAlFinal && i === 10) return "Precio Tope";
       if (i >= sucStart && i < sucStart + nSuc) {
         const s = sucursales[i - sucStart];
         return s ? s.nombre.slice(0, 24) : `Sucursal ${i - sucStart + 1}`;
       }
       if (i === totalCol) return "Total";
       if (mostrarAccion && i === accionCol) return "Acción";
+      if (i === topeCol) return "Precio Tope";
       return `col-${i}`;
     },
-    [accionCol, mostrarAccion, nSuc, sucStart, sucursales, totalCol]
+    [accionCol, mostrarAccion, nSuc, precioTopeAlFinal, sucStart, sucursales, topeCol, totalCol]
   );
 
   return (
@@ -176,50 +192,60 @@ export function VentaCatalogoTabla({
             <col key={i} style={{ width: w }} />
           ))}
         </colgroup>
-        <thead className="sticky top-0 z-[1] border-b-2 border-amber-500/40 bg-slate-950/95 text-[10px] font-semibold uppercase tracking-wide text-slate-500 shadow-sm shadow-black/25">
+        <thead className="sticky top-0 z-[1] border-b-2 border-amber-500/45 bg-slate-950/95 text-[10px] font-semibold uppercase tracking-wide text-slate-500 shadow-sm shadow-black/20">
           <tr>
-            <th className={`${cellPad} relative select-none text-center`} title="Arrastrá el borde derecho para ancho">
+            <th className={`${cellPad} ${borderR} relative select-none text-center`} title="Arrastrá el borde derecho para ancho">
               Img / QR
               {resizeHandle(0, "Img / QR")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
               Código
               {resizeHandle(1, "Código")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
               Medida
               {resizeHandle(2, "Medida")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
               Nombre
               {resizeHandle(3, "Nombre")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
-              Marca
-              {resizeHandle(4, "Marca")}
+            <th className={`${cellPad} ${borderR} relative select-none`}>
+              Repuesto
+              {resizeHandle(4, "Repuesto")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
               Procedencia
               {resizeHandle(5, "Procedencia")}
             </th>
-            <th className={`${cellPad} relative select-none`}>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
+              Marca
+              {resizeHandle(6, "Marca")}
+            </th>
+            <th className={`${cellPad} ${borderR} relative select-none`}>
               Unidad
-              {resizeHandle(6, "Unidad")}
+              {resizeHandle(7, "Unidad")}
             </th>
-            <th className={`${cellPad} relative select-none text-right`}>
+            <th className={`${cellPad} ${borderR} relative select-none text-right`}>
+              P. venta USD
+              {resizeHandle(8, "P. venta USD")}
+            </th>
+            <th className={`${cellPad} ${borderR} relative select-none text-right`}>
               Precio Lista
-              {resizeHandle(7, "Precio Lista")}
+              {resizeHandle(9, "Precio Lista")}
             </th>
-            <th className={`${cellPad} relative select-none text-right`}>
-              Precio Tope
-              {resizeHandle(8, "Precio Tope")}
-            </th>
+            {!precioTopeAlFinal ? (
+              <th className={`${cellPad} ${borderR} relative select-none text-right`}>
+                Precio Tope
+                {resizeHandle(10, "Precio Tope")}
+              </th>
+            ) : null}
             {sucursales.map((s, si) => {
               const i = sucStart + si;
               return (
                 <th
                   key={s.id}
-                  className={`${cellPad} relative select-none text-center font-medium normal-case leading-tight text-slate-300 ${
+                  className={`${cellPad} ${borderR} relative select-none text-center font-medium normal-case leading-tight text-slate-300 ${
                     s.id === miSucursalId ? "bg-amber-500/10 text-amber-100/95" : ""
                   }`}
                   title={
@@ -235,14 +261,20 @@ export function VentaCatalogoTabla({
                 </th>
               );
             })}
-            <th className={`${cellPad} relative select-none text-center`}>
+            <th className={`${cellPad} ${borderR} relative select-none text-center`}>
               Total
               {resizeHandle(totalCol, "Total")}
             </th>
             {mostrarAccion ? (
-              <th className={`${cellPad} relative select-none text-right`}>
+              <th className={`${cellPad} ${borderR} relative select-none text-right`}>
                 Acción
                 {resizeHandle(accionCol, "Acción")}
+              </th>
+            ) : null}
+            {precioTopeAlFinal ? (
+              <th className={`${cellPad} ${borderR} relative select-none text-right`}>
+                Precio Tope
+                {resizeHandle(topeCol, "Precio Tope")}
               </th>
             ) : null}
           </tr>
@@ -274,66 +306,64 @@ export function VentaCatalogoTabla({
               const puede = permitirSinStock || mi > 0;
               const tone = permitirSinStock ? "bg-slate-950/30 text-slate-200" : filaTone(r, miSucursalId);
               const stripe = idx % 2 === 0 ? "" : "brightness-[0.98]";
-              const img0 = r.imagenes_urls?.[0] ?? "";
               const qrPayload = (r.qr_payload ?? "").trim() || r.codigo;
               const descQr = (r.descripcion ?? "").trim() || r.nombre;
               return (
                 <tr key={r.id} className={`${tone} ${stripe}`}>
-                  <td className={`${cellPad} relative align-middle`}>
-                    <div className="flex flex-col items-center gap-1.5">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-amber-500/25 bg-black/40">
-                        {img0 ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={img0} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          <span className="text-[9px] text-slate-600">—</span>
-                        )}
-                      </div>
-                      <ProductoQrImagenesControls
-                        codigo={r.codigo}
-                        qrPayload={qrPayload}
-                        descripcion={descQr}
-                        imagenesUrls={Array.isArray(r.imagenes_urls) ? r.imagenes_urls : []}
-                        size="sm"
-                        onOpenInteraction={(e) => e.stopPropagation()}
-                      />
-                    </div>
+                  <td className={`${cellPad} ${borderR} relative whitespace-nowrap`}>
+                    <ProductoQrImagenesControls
+                      codigo={r.codigo}
+                      qrPayload={qrPayload}
+                      descripcion={descQr}
+                      medida={r.medida}
+                      repuesto={r.repuesto}
+                      imagenesUrls={Array.isArray(r.imagenes_urls) ? r.imagenes_urls : []}
+                      onOpenInteraction={(e) => e.stopPropagation()}
+                    />
                     {resizeHandle(0, labelAt(0))}
                   </td>
-                  <td className={`${cellPad} relative truncate font-mono text-amber-200/85`}>
+                  <td className={`${cellPad} ${borderR} relative truncate font-mono`}>
                     {r.codigo}
                     {resizeHandle(1, labelAt(1))}
                   </td>
-                  <td className={`${cellPad} relative truncate font-mono text-[11px] text-slate-400`} title={r.medida ?? ""}>
+                  <td className={`${cellPad} ${borderR} relative truncate text-[11px] font-mono`} title={r.medida ?? ""}>
                     {r.medida ?? "—"}
                     {resizeHandle(2, labelAt(2))}
                   </td>
-                  <td className={`${cellPad} relative`}>
-                    <span className="line-clamp-2 font-medium text-slate-100" title={r.nombre}>
-                      {r.nombre}
-                    </span>
+                  <td className={`${cellPad} ${borderR} relative truncate font-medium`} title={r.nombre}>
+                    {r.nombre}
                     {resizeHandle(3, labelAt(3))}
                   </td>
-                  <td className={`${cellPad} relative truncate text-slate-300`} title={r.marca_auto ?? ""}>
-                    {r.marca_auto ?? "—"}
+                  <td className={`${cellPad} ${borderR} relative truncate`} title={r.repuesto ?? ""}>
+                    {r.repuesto ?? "—"}
                     {resizeHandle(4, labelAt(4))}
                   </td>
-                  <td className={`${cellPad} relative truncate text-slate-400`} title={r.procedencia ?? ""}>
+                  <td className={`${cellPad} ${borderR} relative truncate`} title={r.procedencia ?? ""}>
                     {r.procedencia ?? "—"}
                     {resizeHandle(5, labelAt(5))}
                   </td>
-                  <td className={`${cellPad} relative truncate text-slate-400`} title={r.unidad ?? ""}>
-                    {r.unidad ?? "—"}
+                  <td className={`${cellPad} ${borderR} relative truncate`} title={r.marca_auto ?? ""}>
+                    {r.marca_auto ?? "—"}
                     {resizeHandle(6, labelAt(6))}
                   </td>
-                  <td className={`${cellPad} relative text-right font-mono text-slate-200`}>
-                    {fmtMoneda(r.precio_venta_lista_bs, 2)}
+                  <td className={`${cellPad} ${borderR} relative truncate`} title={r.unidad ?? ""}>
+                    {r.unidad ?? "—"}
                     {resizeHandle(7, labelAt(7))}
                   </td>
-                  <td className={`${cellPad} relative text-right font-mono text-amber-100/80`}>
-                    {fmtMoneda(r.punto_tope, 2)}
+                  <td className={`${cellPad} ${borderR} relative truncate text-right font-mono`}>
+                    {fmtMoneda(r.precio_venta_lista_usd, 4)}
                     {resizeHandle(8, labelAt(8))}
                   </td>
+                  <td className={`${cellPad} ${borderR} relative truncate text-right font-mono`}>
+                    {fmtMoneda(r.precio_venta_lista_bs, 2)}
+                    {resizeHandle(9, labelAt(9))}
+                  </td>
+                  {!precioTopeAlFinal ? (
+                    <td className={`${cellPad} ${borderR} relative truncate text-right font-mono`}>
+                      {fmtMoneda(r.punto_tope, 2)}
+                      {resizeHandle(10, labelAt(10))}
+                    </td>
+                  ) : null}
                   {sucursales.map((s, si) => {
                     const i = sucStart + si;
                     const q = r.stocksPorSucursal.find((x) => x.sucursalId === s.id)?.stock ?? 0;
@@ -341,21 +371,21 @@ export function VentaCatalogoTabla({
                     return (
                       <td
                         key={s.id}
-                        className={`${cellPad} relative text-center font-mono ${
-                          esMi ? "bg-amber-500/5 font-semibold text-amber-100/90" : "text-slate-400"
-                        } ${q > 0 ? "text-emerald-200/90" : ""}`}
+                        className={`${cellPad} ${borderR} relative text-center font-mono ${
+                          esMi ? "bg-amber-500/5 font-semibold" : ""
+                        }`}
                       >
                         {q}
                         {resizeHandle(i, labelAt(i))}
                       </td>
                     );
                   })}
-                  <td className={`${cellPad} relative text-center font-mono font-semibold text-slate-200`}>
+                  <td className={`${cellPad} ${borderR} relative text-center font-mono font-semibold`}>
                     {r.stock_total}
                     {resizeHandle(totalCol, labelAt(totalCol))}
                   </td>
                   {mostrarAccion && onAgregar ? (
-                    <td className={`${cellPad} relative text-right`}>
+                    <td className={`${cellPad} ${borderR} relative text-right`}>
                       <button
                         type="button"
                         disabled={!puede}
@@ -373,6 +403,12 @@ export function VentaCatalogoTabla({
                         Agregar
                       </button>
                       {resizeHandle(accionCol, labelAt(accionCol))}
+                    </td>
+                  ) : null}
+                  {precioTopeAlFinal ? (
+                    <td className={`${cellPad} ${borderR} relative truncate text-right font-mono`}>
+                      {fmtMoneda(r.punto_tope, 2)}
+                      {resizeHandle(topeCol, labelAt(topeCol))}
                     </td>
                   ) : null}
                 </tr>

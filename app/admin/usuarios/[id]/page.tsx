@@ -1,6 +1,8 @@
 import { AdminPasswordField } from "@/app/admin/_components/admin-password-field";
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { EliminarUsuarioButton } from "@/app/admin/usuarios/_components/eliminar-usuario-button";
 import { updateUsuarioAction } from "@/app/admin/usuarios/actions";
+import { getAdminSession } from "@/lib/auth/admin-session";
 import { etiquetaRolEspanol, listRoles } from "@/lib/data/roles";
 import { listSucursales } from "@/lib/data/sucursales";
 import { getUsuario } from "@/lib/data/usuarios";
@@ -25,6 +27,8 @@ export default async function EditarUsuarioPage({ params, searchParams }: Props)
   if (!u) {
     notFound();
   }
+  const session = await getAdminSession();
+  const esYo = session?.userId === u.id;
   const sp = await searchParams;
   const roles = await listRoles();
   const sucursales = await listSucursales();
@@ -118,13 +122,24 @@ export default async function EditarUsuarioPage({ params, searchParams }: Props)
             <option value="0">No</option>
           </select>
         </div>
-        <button
-          type="submit"
-          className="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-500"
-        >
-          Guardar cambios
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            className="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-500"
+          >
+            Guardar cambios
+          </button>
+        </div>
       </form>
+      <div className="mt-6 max-w-xl border-t border-white/10 pt-4">
+        <p className="mb-2 text-xs text-slate-500">Eliminar quita el usuario del sistema. Si tiene historial, desactivalo.</p>
+        <EliminarUsuarioButton
+          usuarioId={u.id}
+          username={u.username}
+          disabled={esYo}
+          disabledTitle="No podés eliminarte a vos mismo"
+        />
+      </div>
     </AdminPageShell>
   );
 }

@@ -3,6 +3,10 @@ import {
   CatalogoSearchInput,
   CatalogoSearchProvider,
 } from "@/app/admin/productos/_components/catalogo-search-input";
+import {
+  CatalogoFiltrosLimpiar,
+  CatalogoFiltrosPersist,
+} from "@/app/admin/productos/_components/catalogo-filtros-persist";
 import { ProductosExportOskCsvButton } from "@/app/admin/productos/_components/productos-export-osk-csv-button";
 import { ProductosCatalogoTabla } from "@/app/admin/productos/_components/productos-catalogo-tabla";
 import type { SucursalRow } from "@/lib/data/sucursales";
@@ -68,6 +72,7 @@ export function ProductosCatalogo({
 
   return (
     <div className="space-y-4">
+      <CatalogoFiltrosPersist basePath={basePath} />
       <form
         key={catalogoFormHydrationKey(filtros)}
         method="get"
@@ -90,7 +95,7 @@ export function ProductosCatalogo({
               <label className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Buscar (todo)</label>
               <CatalogoSearchInput
                 name="q"
-                placeholder="QR, código pieza, espec., medida, nombre, repuesto, descripción, código (una palabra flexible; dos+ repartidas en esos campos)"
+                placeholder="En código, QR, descripción, pieza, medida, espec., repuesto, marca…"
                 className={`${inpBuscarTodoBase} ${focusInput} mt-1`}
               />
             </div>
@@ -106,7 +111,7 @@ export function ProductosCatalogo({
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Código pieza</label>
               <CatalogoSearchInput
                 name="codigo_pieza"
-                placeholder="Varias palabras: todas en código pieza"
+                placeholder="Solo en código pieza"
                 className={`${inpBase} px-2 py-1.5 ${focusInput} mt-1`}
               />
             </div>
@@ -114,7 +119,7 @@ export function ProductosCatalogo({
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Especificación</label>
               <CatalogoSearchInput
                 name="especificacion"
-                placeholder="Varias palabras: todas en especificación"
+                placeholder="Solo en especificación"
                 className={`${inpBase} px-2 py-1.5 ${focusInput} mt-1`}
               />
             </div>
@@ -122,7 +127,7 @@ export function ProductosCatalogo({
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Medida</label>
               <CatalogoSearchInput
                 name="medida"
-                placeholder="Varias palabras: todas en medida"
+                placeholder="Solo en medida"
                 className={`${inpBase} px-2 py-1.5 ${focusInput} mt-1`}
               />
             </div>
@@ -130,7 +135,7 @@ export function ProductosCatalogo({
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Descripción</label>
               <CatalogoSearchInput
                 name="descripcion"
-                placeholder="Busca en descripción, nombre y especificación"
+                placeholder="Como se ve en la columna Descripción"
                 className={`${inpBase} px-2 py-1.5 ${focusInput} mt-1`}
               />
             </div>
@@ -138,7 +143,7 @@ export function ProductosCatalogo({
               <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Repuesto </label>
               <CatalogoSearchInput
                 name="repuesto"
-                placeholder="Varias palabras: todas en repuesto"
+                placeholder="Solo en repuesto"
                 className={`${inpBase} px-2 py-1.5 ${focusInput} mt-1`}
               />
             </div>
@@ -193,12 +198,10 @@ export function ProductosCatalogo({
             <button type="submit" className={accentBtn}>
               Buscar
             </button>
-            <Link
-              href={basePath}
+            <CatalogoFiltrosLimpiar
+              basePath={basePath}
               className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-white/5"
-            >
-              Limpiar
-            </Link>
+            />
           </div>
           {variant === "admin" ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -214,7 +217,7 @@ export function ProductosCatalogo({
           ? "Sin resultados con estos filtros."
           : rows.length < total
             ? `Mostrando ${rows.length} de ${total} producto(s) (máx. ${filtros.pageSize} por carga; refiná filtros para ver el resto).`
-            : `Mostrando ${rows.length} producto(s) · desplazá con la barra de la tabla.`}
+            : `Mostrando ${rows.length} producto(s) · deslizá la tabla y arrastrá el borde de cada columna para agrandar/achicar (también en celular).`}
       </p>
 
       <ProductosCatalogoTabla

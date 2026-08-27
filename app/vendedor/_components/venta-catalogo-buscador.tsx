@@ -20,6 +20,7 @@ export function VentaCatalogoBuscador({
   collapsible = false,
   defaultExpanded = true,
   descripcionStock,
+  precioTopeAlFinal = false,
 }: {
   miSucursalId: number;
   /** Si se omite, la tabla es solo consulta (sin columna Agregar). */
@@ -28,6 +29,7 @@ export function VentaCatalogoBuscador({
   collapsible?: boolean;
   defaultExpanded?: boolean;
   descripcionStock?: string;
+  precioTopeAlFinal?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [codigo, setCodigo] = useState("");
@@ -149,7 +151,7 @@ export function VentaCatalogoBuscador({
               name="q"
               value={q}
               onChange={(e) => onCatalogoTextFilterChange("q", e.target.value)}
-              placeholder="Palabras en código, nombre, descripción…"
+              placeholder="Código, QR, descripción, pieza, medida…"
               className={`${inp} mt-1`}
             />
           </div>
@@ -271,6 +273,7 @@ export function VentaCatalogoBuscador({
         sinConsulta={!catalogBuscado}
         onAgregar={onAgregar}
         permitirSinStock={permitirSinStock}
+        precioTopeAlFinal={precioTopeAlFinal}
       />
     </div>
   );

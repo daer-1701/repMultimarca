@@ -1,46 +1,17 @@
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { CompraEstadoAcciones } from "@/app/admin/compras/_components/compra-estado-acciones";
 import { ComprasNavTabs } from "@/app/admin/importacion/_components/compras-nav-tabs";
 import { listComprasAdmin, sumTotalesComprasAdminEnRango } from "@/lib/data/compras-listado";
 import { listSucursales } from "@/lib/data/sucursales";
-import {
-  formatDateTimeMysqlBolivia,
-  formatoMostrarFechaHoraBo,
-  parseIsoDateOnly,
-} from "@/lib/fecha-bolivia";
+import { resolveAdminListadoFiltro } from "@/lib/filtros/search-params";
+import { badgeEstadoCompraClass, labelEstadoCompra } from "@/lib/format/estado-compra";
+import { formatoMostrarFechaHoraBo } from "@/lib/fecha-bolivia";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Listado de compras",
 };
-
-function restarDiasIso(iso: string, dias: number): string {
-  const p = parseIsoDateOnly(iso);
-  if (!p) return iso;
-  const [y, m, d] = p.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() - dias);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getUTCDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
-}
-
-function labelEstado(estado: string): string {
-  if (estado === "confirmada") return "Confirmada";
-  return estado || "—";
-}
-
-function badgeEstado(estado: string): string {
-  if (estado === "confirmada") return "bg-emerald-500/20 text-emerald-200";
-  return "bg-slate-500/20 text-slate-300";
-}
-
-function parseSucursalFiltro(raw: string | undefined): number | null {
-  if (!raw?.trim()) return null;
-  const n = Number(raw.trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
 
 export default async function AdminComprasListadoPage({
   searchParams,
@@ -51,34 +22,19 @@ export default async function AdminComprasListadoPage({
   const sucursalesRaw = await listSucursales();
   const sucursales = sucursalesRaw.filter((s) => s.estado === "activo").sort((a, b) => a.id - b.id);
 
-  const hoy = formatDateTimeMysqlBolivia(new Date()).slice(0, 10);
-  const desdeParam = sp.desde?.trim() || "";
-  const hastaParam = sp.hasta?.trim() || "";
-  const sucursalParam = sp.sucursal?.trim() || "";
-  const desdeParsed = desdeParam ? parseIsoDateOnly(desdeParam) : null;
-  const hastaParsed = hastaParam ? parseIsoDateOnly(hastaParam) : null;
-  const sucursalParsed = parseSucursalFiltro(sucursalParam);
-
-  let filtroError: string | null = null;
-  if (desdeParam && !desdeParsed) filtroError = "La fecha «Desde» no es válida.";
-  else if (hastaParam && !hastaParsed) filtroError = "La fecha «Hasta» no es válida.";
-  else if (sucursalParam && !sucursalParsed) filtroError = "La sucursal elegida no es válida.";
-
-  let fDesde = desdeParsed;
-  let fHasta = hastaParsed;
-  if (fDesde && !fHasta) fHasta = fDesde;
-  if (!fDesde && fHasta) fDesde = fHasta;
-  if (fDesde && fHasta && fDesde > fHasta) {
-    const t = fDesde;
-    fDesde = fHasta;
-    fHasta = t;
-  }
-
-  const useFiltroExplicito = Boolean(desdeParam || hastaParam || sucursalParam);
-  const useFiltro = Boolean(fDesde && fHasta && !filtroError);
-  const apiDesde = useFiltro ? fDesde! : restarDiasIso(hoy, 29);
-  const apiHasta = useFiltro ? fHasta! : hoy;
-  const apiSucursal = filtroError ? null : sucursalParsed;
+  const filtro = resolveAdminListadoFiltro(sp);
+  const {
+    filtroError,
+    useFiltroExplicito,
+    apiDesde,
+    apiHasta,
+    apiSucursal,
+    hayParamsFiltro,
+    queryFiltro,
+    desdeParsed,
+    hastaParsed,
+    sucursalParsed,
+  } = filtro;
 
   const [rows, totales] = await Promise.all([
     listComprasAdmin({
@@ -90,15 +46,6 @@ export default async function AdminComprasListadoPage({
     sumTotalesComprasAdminEnRango(apiDesde, apiHasta, apiSucursal),
   ]);
 
-  const hayParamsFiltro = desdeParam !== "" || hastaParam !== "" || sucursalParam !== "";
-  const queryExtra = new URLSearchParams();
-  if (useFiltroExplicito && fDesde && fHasta) {
-    queryExtra.set("desde", fDesde);
-    queryExtra.set("hasta", fHasta);
-  }
-  if (apiSucursal != null) queryExtra.set("sucursal", String(apiSucursal));
-  const queryFiltro = queryExtra.toString() ? `?${queryExtra.toString()}` : "";
-
   const nombreSucursalActiva =
     apiSucursal == null ? null : sucursales.find((s) => s.id === apiSucursal)?.nombre ?? null;
 
@@ -107,7 +54,7 @@ export default async function AdminComprasListadoPage({
       backHref="/admin"
       backLabel="Inicio admin"
       title="Listado de compras"
-      description="Todas las importaciones registradas desde Ingreso / compra. Filtrá por sucursal y fechas."
+      description="Las compras de Ingreso quedan pendientes hasta confirmarlas. El stock se carga al confirmar (verde); el rojo rechaza."
     >
       <ComprasNavTabs />
 
@@ -217,7 +164,7 @@ export default async function AdminComprasListadoPage({
                 <th className="px-4 py-3 font-medium">Proveedor</th>
                 <th className="px-4 py-3 font-medium">Sucursal</th>
                 <th className="px-4 py-3 font-medium text-right">Productos</th>
-                <th className="px-4 py-3 font-medium text-right">Costo total Bs</th>
+                <th className="px-4 py-3 font-medium text-right">Subtotal Bs</th>
                 <th className="px-4 py-3 font-medium">Estado</th>
                 <th className="px-4 py-3 font-medium text-right">Detalle</th>
               </tr>
@@ -239,9 +186,13 @@ export default async function AdminComprasListadoPage({
                     {r.totalBs.toFixed(2)}
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badgeEstado(r.estado)}`}>
-                      {labelEstado(r.estado)}
-                    </span>
+                    {r.estado === "pendiente" ? (
+                      <CompraEstadoAcciones compraId={r.id} />
+                    ) : (
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badgeEstadoCompraClass(r.estado)}`}>
+                        {labelEstadoCompra(r.estado)}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <Link
@@ -259,7 +210,7 @@ export default async function AdminComprasListadoPage({
           {!filtroError && totales.cantidad > 0 ? (
             <div className="border-t border-rose-500/30 bg-gradient-to-r from-rose-950/40 to-slate-950/40 px-4 py-4 sm:px-6">
               <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                Total comprado en el período
+                Subtotal comprado en el período (sin flete)
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-rose-50">
                 {totales.totalBs.toFixed(2)}{" "}
@@ -269,8 +220,8 @@ export default async function AdminComprasListadoPage({
                 <p className="mt-1 font-mono text-sm text-slate-400">≈ {totales.totalUsd.toFixed(4)} USD</p>
               ) : null}
               <p className="mt-2 text-xs text-slate-500">
-                {totales.cantidad} compra{totales.cantidad === 1 ? "" : "s"} · {totales.cantidadUnidades} unidades
-                importadas
+                {totales.cantidad} compra{totales.cantidad === 1 ? "" : "s"} confirmada
+                {totales.cantidad === 1 ? "" : "s"} · {totales.cantidadUnidades} unidades importadas
                 {nombreSucursalActiva ? ` en ${nombreSucursalActiva}` : ""}.
               </p>
             </div>

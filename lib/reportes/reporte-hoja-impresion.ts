@@ -1,4 +1,5 @@
 export type ReporteHojaOrientacion = "portrait" | "landscape";
+export type ReporteHojaTamano = "A4" | "letter";
 
 export function escHtml(s: string): string {
   return s
@@ -16,16 +17,22 @@ export function fmtMontoBo(n: number, dec = 2): string {
   });
 }
 
-/** Estilos comunes para reportes impresos en hoja A4. */
-export function reporteHojaPrintCss(orientacion: ReporteHojaOrientacion = "portrait"): string {
-  const page = orientacion === "landscape" ? "A4 landscape" : "A4 portrait";
+/** Estilos comunes para reportes impresos (A4 o carta). */
+export function reporteHojaPrintCss(
+  orientacion: ReporteHojaOrientacion = "portrait",
+  tamano: ReporteHojaTamano = "A4"
+): string {
+  const sizeName = tamano === "letter" ? "letter" : "A4";
+  const page = `${sizeName} ${orientacion}`;
+  const pageMargin = tamano === "letter" ? "0.55in 0.7in" : "12mm 10mm";
+  const bodyPad = tamano === "letter" ? "0.5in 0.65in" : "12mm 10mm";
   return `
     * { box-sizing: border-box; }
-    html, body { width: 100%; }
+    html, body { width: 100%; margin: 0; }
     body {
       font-family: Arial, Helvetica, sans-serif;
-      margin: 0;
-      padding: 12mm 10mm;
+      margin: 0 auto;
+      padding: ${bodyPad};
       color: #000;
       font-size: 11pt;
       line-height: 1.35;
@@ -111,7 +118,7 @@ export function reporteHojaPrintCss(orientacion: ReporteHojaOrientacion = "portr
       color: #333;
     }
     @media print {
-      @page { size: ${page}; margin: 12mm 10mm; }
+      @page { size: ${page}; margin: ${pageMargin}; }
       body { padding: 0; font-size: 11pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       table.items th { font-size: 9pt; padding: 6px 5px; }
       table.items td { font-size: 10pt; padding: 5px 5px; }

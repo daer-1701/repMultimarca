@@ -86,6 +86,7 @@ export function TraspasoLineasTabla({
                         codigo={ln.codigo}
                         qrPayload={ln.qrPayload}
                         descripcion={ln.descripcion ?? ln.nombre}
+                        medida={ln.medida}
                         imagenesUrls={ln.imagenesUrls}
                         size="sm"
                       />

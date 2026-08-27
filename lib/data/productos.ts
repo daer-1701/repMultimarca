@@ -4,6 +4,7 @@ import { pool } from "@/lib/db";
 import {
   condicionCodigoQrExacta,
   normalizarCodigoPiezaProducto,
+  sqlDescripcionMostrar,
 } from "@/lib/data/producto-codigo-busqueda-exacta";
 
 /** Quita `.` usado como separador de miles (ej. `1.000` → `1000`). */
@@ -16,6 +17,37 @@ function normalizarCodigoQrProducto(codigo: string, qr_payload: string) {
 import { sqlInt } from "@/lib/data/sql-utils";
 import type { PoolConnection } from "mysql2/promise";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
+
+let productosProveedorColReady: Promise<void> | null = null;
+
+export async function ensureProductosProveedorIdColumn(): Promise<void> {
+  if (!productosProveedorColReady) {
+    productosProveedorColReady = (async () => {
+      const [cols] = await pool.execute<RowDataPacket[]>(
+        `SELECT 1 AS ok
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'productos' AND COLUMN_NAME = 'proveedor_id'
+         LIMIT 1`
+      );
+      if ((cols as RowDataPacket[]).length > 0) return;
+      await pool.execute(`ALTER TABLE productos ADD COLUMN proveedor_id INT UNSIGNED NULL`);
+      try {
+        await pool.execute(`ALTER TABLE productos ADD KEY idx_productos_proveedor (proveedor_id)`);
+      } catch {
+        /* ya existe */
+      }
+      try {
+        await pool.execute(
+          `ALTER TABLE productos
+           ADD CONSTRAINT fk_productos_proveedor FOREIGN KEY (proveedor_id) REFERENCES proveedores (id)`
+        );
+      } catch {
+        /* motor sin FK o ya existe */
+      }
+    })();
+  }
+  await productosProveedorColReady;
+}
 
 export type ProductoListRow = {
   id: number;
@@ -96,15 +128,16 @@ export async function searchProductosParaIngreso(
     return [];
   }
   const likeNombre = `%${q.toLowerCase()}%`;
+  const descMostrar = sqlDescripcionMostrar("p");
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT id, codigo, codigo_pieza, nombre, qr_payload, medida, marca_auto, especificacion, repuesto, descripcion,
             precio_venta_lista_bs, precio_venta_lista_usd, porcentaje_utilidad, punto_tope
      FROM productos p
      WHERE estado = 'activo'
-       AND (${frag.sql} OR LOWER(p.nombre) LIKE ?)
+       AND (${frag.sql} OR LOWER(p.nombre) LIKE ? OR LOWER(${descMostrar}) LIKE ?)
      ORDER BY (p.codigo = ?) DESC, (IFNULL(p.qr_payload,'') = ?) DESC, LENGTH(p.codigo) ASC, p.nombre ASC, p.codigo ASC
      LIMIT ${lim}`,
-    [...frag.params, likeNombre, q, q]
+    [...frag.params, likeNombre, likeNombre, q, q]
   );
   return rows as ProductoBusquedaIngresoRow[];
 }
@@ -127,14 +160,20 @@ export type ProductoFullRow = {
   porcentaje_utilidad: string | null;
   punto_tope: string | null;
   estado: "activo" | "inactivo";
+  proveedor_id: number | null;
+  proveedor_nombre: string | null;
 };
 
 export async function getProducto(id: number): Promise<ProductoFullRow | null> {
+  await ensureProductosProveedorIdColumn();
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT id, codigo, qr_payload, codigo_pieza, nombre, especificacion, repuesto, procedencia,
-            medida, descripcion, unidad, marca_auto, precio_venta_lista_bs, precio_venta_lista_usd,
-            porcentaje_utilidad, punto_tope, estado
-     FROM productos WHERE id = ? LIMIT 1`,
+    `SELECT p.id, p.codigo, p.qr_payload, p.codigo_pieza, p.nombre, p.especificacion, p.repuesto, p.procedencia,
+            p.medida, p.descripcion, p.unidad, p.marca_auto, p.precio_venta_lista_bs, p.precio_venta_lista_usd,
+            p.porcentaje_utilidad, p.punto_tope, p.estado, p.proveedor_id,
+            pr.nombre AS proveedor_nombre
+     FROM productos p
+     LEFT JOIN proveedores pr ON pr.id = p.proveedor_id
+     WHERE p.id = ? LIMIT 1`,
     [id]
   );
   const r = rows[0] as ProductoFullRow | undefined;
@@ -183,6 +222,7 @@ export type ProductoInsertInput = {
   porcentaje_utilidad: number | null;
   punto_tope: number | null;
   estado: "activo" | "inactivo";
+  proveedor_id?: number | null;
 };
 
 const LOCK_NEXT_PRODUCTO_CODIGO = "repuestos_next_producto_codigo_seq";
@@ -191,14 +231,15 @@ export async function insertProductoWithConnection(
   conn: PoolConnection,
   input: ProductoInsertInput
 ): Promise<number> {
+  await ensureProductosProveedorIdColumn();
   const { codigo, qr_payload } = normalizarCodigoQrProducto(input.codigo, input.qr_payload);
   const codigo_pieza = normalizarCodigoPiezaProducto(input.codigo_pieza);
   const [res] = await conn.execute<ResultSetHeader>(
     `INSERT INTO productos (
       codigo, qr_payload, codigo_pieza, nombre, especificacion, repuesto, procedencia, medida,
       descripcion, unidad, marca_auto, precio_venta_lista_bs, precio_venta_lista_usd,
-      porcentaje_utilidad, punto_tope, estado
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      porcentaje_utilidad, punto_tope, estado, proveedor_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       codigo,
       qr_payload,
@@ -216,13 +257,14 @@ export async function insertProductoWithConnection(
       input.porcentaje_utilidad,
       input.punto_tope,
       input.estado,
+      input.proveedor_id ?? null,
     ]
   );
   return res.insertId;
 }
 
 /**
- * Asigna código y QR en secuencia (siguiente id previsto, 6 dígitos) bajo bloqueo de sesión MySQL.
+ * Asigna código y QR en secuencia (sin ceros a la izquierda).
  */
 export async function insertProductoConCodigoSecuencial(
   input: Omit<ProductoInsertInput, "codigo" | "qr_payload">
@@ -263,11 +305,14 @@ export async function insertProductoConCodigoSecuencial(
       let qr_payload = "";
       let found = false;
       for (let i = 0; i < 20000; i++) {
-        codigo = String(n).padStart(6, "0");
+        codigo = String(n);
         qr_payload = codigo;
+        const padded = String(n).padStart(6, "0");
         const [dupeRows] = await conn.query<RowDataPacket[]>(
-          `SELECT 1 FROM productos WHERE codigo = ? OR qr_payload = ? LIMIT 1`,
-          [codigo, qr_payload]
+          `SELECT 1 FROM productos
+           WHERE codigo IN (?, ?) OR qr_payload IN (?, ?)
+           LIMIT 1`,
+          [codigo, padded, codigo, padded]
         );
         if ((dupeRows as RowDataPacket[]).length === 0) {
           found = true;
@@ -328,16 +373,19 @@ export type ProductoUpdateInput = {
   porcentaje_utilidad: number | null;
   punto_tope: number | null;
   estado: "activo" | "inactivo";
+  proveedor_id?: number | null;
 };
 
 export async function updateProducto(id: number, input: ProductoUpdateInput): Promise<void> {
+  await ensureProductosProveedorIdColumn();
   const { codigo, qr_payload } = normalizarCodigoQrProducto(input.codigo, input.qr_payload);
   const codigo_pieza = normalizarCodigoPiezaProducto(input.codigo_pieza);
   await pool.execute(
     `UPDATE productos SET
       codigo = ?, qr_payload = ?, codigo_pieza = ?, nombre = ?, especificacion = ?, repuesto = ?,
       procedencia = ?, medida = ?, descripcion = ?, unidad = ?, marca_auto = ?,
-      precio_venta_lista_bs = ?, precio_venta_lista_usd = ?, porcentaje_utilidad = ?, punto_tope = ?, estado = ?
+      precio_venta_lista_bs = ?, precio_venta_lista_usd = ?, porcentaje_utilidad = ?, punto_tope = ?, estado = ?,
+      proveedor_id = ?
      WHERE id = ?`,
     [
       codigo,
@@ -356,6 +404,7 @@ export async function updateProducto(id: number, input: ProductoUpdateInput): Pr
       input.porcentaje_utilidad,
       input.punto_tope,
       input.estado,
+      input.proveedor_id ?? null,
       id,
     ]
   );
@@ -366,13 +415,15 @@ export async function updateProductoWithConnection(
   id: number,
   input: ProductoUpdateInput
 ): Promise<void> {
+  await ensureProductosProveedorIdColumn();
   const { codigo, qr_payload } = normalizarCodigoQrProducto(input.codigo, input.qr_payload);
   const codigo_pieza = normalizarCodigoPiezaProducto(input.codigo_pieza);
   await conn.execute(
     `UPDATE productos SET
       codigo = ?, qr_payload = ?, codigo_pieza = ?, nombre = ?, especificacion = ?, repuesto = ?,
       procedencia = ?, medida = ?, descripcion = ?, unidad = ?, marca_auto = ?,
-      precio_venta_lista_bs = ?, precio_venta_lista_usd = ?, porcentaje_utilidad = ?, punto_tope = ?, estado = ?
+      precio_venta_lista_bs = ?, precio_venta_lista_usd = ?, porcentaje_utilidad = ?, punto_tope = ?, estado = ?,
+      proveedor_id = ?
      WHERE id = ?`,
     [
       codigo,
@@ -391,6 +442,7 @@ export async function updateProductoWithConnection(
       input.porcentaje_utilidad,
       input.punto_tope,
       input.estado,
+      input.proveedor_id ?? null,
       id,
     ]
   );
@@ -444,21 +496,77 @@ export type ProductoUltimaCompraPrecio = {
   precio_compra_unitario_usd: string | null;
 };
 
-/** Precio unitario de la última compra confirmada del producto. */
+/** Precio unitario de la última compra (pendiente o confirmada) o lote más reciente del producto. */
 export async function getProductoUltimaCompraPrecio(
   productoId: number
 ): Promise<ProductoUltimaCompraPrecio | null> {
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT cd.precio_compra_unitario_bs, cd.precio_compra_unitario_usd
      FROM compra_detalle cd
-     INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
+     INNER JOIN compras c ON c.id = cd.compra_id AND c.estado IN ('confirmada', 'pendiente')
      WHERE cd.producto_id = ?
      ORDER BY c.fecha DESC, cd.id DESC
      LIMIT 1`,
     [productoId]
   );
   const r = rows[0] as ProductoUltimaCompraPrecio | undefined;
-  return r ?? null;
+  if (r && (r.precio_compra_unitario_bs != null || r.precio_compra_unitario_usd != null)) {
+    return r;
+  }
+
+  // Fallback si no hay compras en compra_detalle pero sí lotes
+  const [lotesRows] = await pool.execute<RowDataPacket[]>(
+    `SELECT CAST(costo_unitario_bs AS CHAR) AS precio_compra_unitario_bs,
+            CAST(costo_unitario_usd AS CHAR) AS precio_compra_unitario_usd
+     FROM lotes
+     WHERE producto_id = ?
+     ORDER BY id DESC
+     LIMIT 1`,
+    [productoId]
+  );
+  const lr = lotesRows[0] as ProductoUltimaCompraPrecio | undefined;
+  return lr ?? null;
+}
+
+/**
+ * Actualiza el costo de compra en lotes y en el último detalle de compra del producto.
+ */
+export async function updateProductoCostoYPrecioCompra(
+  productoId: number,
+  input: {
+    precio_compra_unitario_bs: number | null;
+    precio_compra_unitario_usd: number | null;
+  }
+): Promise<void> {
+  const bs = input.precio_compra_unitario_bs;
+  const usd = input.precio_compra_unitario_usd;
+  if (bs == null && usd == null) return;
+
+  // 1. Actualizar lotes asociados al producto (para FIFO, costos de inventario y margen)
+  await pool.execute(
+    `UPDATE lotes
+     SET costo_unitario_bs = COALESCE(?, costo_unitario_bs),
+         costo_unitario_usd = COALESCE(?, costo_unitario_usd)
+     WHERE producto_id = ?`,
+    [bs, usd, productoId]
+  );
+
+  // 2. Actualizar la última línea de compra_detalle si existe
+  await pool.execute(
+    `UPDATE compra_detalle
+     SET precio_compra_unitario_bs = COALESCE(?, precio_compra_unitario_bs),
+         precio_compra_unitario_usd = COALESCE(?, precio_compra_unitario_usd)
+     WHERE id = (
+       SELECT id FROM (
+         SELECT cd.id
+         FROM compra_detalle cd
+         WHERE cd.producto_id = ?
+         ORDER BY cd.id DESC
+         LIMIT 1
+       ) AS tmp
+     )`,
+    [bs, usd, productoId]
+  );
 }
 
 /**

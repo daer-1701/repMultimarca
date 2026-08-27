@@ -145,3 +145,31 @@ export async function updateUsuario(
 export async function updateUsuarioActivo(id: number, activo: boolean): Promise<void> {
   await pool.execute(`UPDATE usuarios SET activo = ? WHERE id = ?`, [activo ? 1 : 0, id]);
 }
+
+export async function countAdmins(excludeId?: number): Promise<number> {
+  const [rows] = await pool.execute<RowDataPacket[]>(
+    excludeId
+      ? `SELECT COUNT(*) AS c FROM usuarios WHERE rol_id = 1 AND id <> ?`
+      : `SELECT COUNT(*) AS c FROM usuarios WHERE rol_id = 1`,
+    excludeId ? [excludeId] : []
+  );
+  return Number((rows[0] as { c: number }).c);
+}
+
+export type DeleteUsuarioResult = { ok: true } | { ok: false; reason: "not_found" | "in_use" };
+
+export async function deleteUsuario(id: number): Promise<DeleteUsuarioResult> {
+  const existing = await getUsuario(id);
+  if (!existing) return { ok: false, reason: "not_found" };
+  try {
+    const [res] = await pool.execute<ResultSetHeader>(`DELETE FROM usuarios WHERE id = ?`, [id]);
+    if (res.affectedRows < 1) return { ok: false, reason: "not_found" };
+    return { ok: true };
+  } catch (e: unknown) {
+    const err = e as { errno?: number; code?: string };
+    if (err.errno === 1451 || err.code === "ER_ROW_IS_REFERENCED_2" || err.code === "ER_ROW_IS_REFERENCED") {
+      return { ok: false, reason: "in_use" };
+    }
+    throw e;
+  }
+}

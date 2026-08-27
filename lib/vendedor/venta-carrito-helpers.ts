@@ -24,7 +24,7 @@ export function parseQty(s: string): number {
 export function snapCantidadToStock(raw: string, stock: number): string {
   const max = Math.max(0, Math.trunc(stock));
   const q = parseQty(raw);
-  if (max < 1) return q > 0 ? String(q) : "1";
+  if (max < 1) return "0";
   if (q < 1) return "1";
   if (q > max) return String(max);
   return String(q);

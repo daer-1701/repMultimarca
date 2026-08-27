@@ -1,4 +1,5 @@
 import type { NotaEntregaData } from "@/lib/data/creditos";
+import { descripcionPrimerosNParaImpresion } from "@/lib/impresion-descripcion-corta";
 import { montoBolivianosEnLetras } from "@/lib/monto-bolivianos-letras";
 
 function escHtml(s: string): string {
@@ -26,7 +27,7 @@ function fmtNum(n: number, dec = 2): string {
   return n.toLocaleString("es-BO", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
 
-export function buildNotaEntregaHtml(data: NotaEntregaData): string {
+function buildTicketBodyHtml(data: NotaEntregaData): string {
   const titulo = escHtml(`Nota de Entrega Nru. ${data.numeroDocumento}`);
   const fecha = escHtml(fmtFechaLarga(data.fechaDoc));
   const hora = escHtml(data.horaDoc || "");
@@ -42,13 +43,54 @@ export function buildNotaEntregaHtml(data: NotaEntregaData): string {
     .map(
       (ln) => `<tr>
       <td class="cod">${escHtml(ln.codigo)}</td>
-      <td class="desc">${escHtml(ln.descripcion)}</td>
+      <td class="desc">${escHtml(descripcionPrimerosNParaImpresion(ln.descripcion, 20))}</td>
       <td class="num">${fmtNum(ln.cantidad, 2)}</td>
       <td class="num">${fmtNum(ln.unitario)}</td>
       <td class="num">${fmtNum(ln.total)}</td>
     </tr>`
     )
     .join("");
+
+  return `<div class="ticket">
+  <div class="top">
+    ${tienda ? `<div class="marca">${tienda}</div>` : "<div></div>"}
+    <div class="hora">${hora}</div>
+  </div>
+  <div class="titulo">${titulo}</div>
+  <div class="fecha">${fecha}</div>
+  <div class="cliente"><strong>Cliente :</strong> ${cliente}</div>
+  <table class="items">
+    <thead>
+      <tr>
+        <th>Codigo</th>
+        <th>Descripcion</th>
+        <th>Cantidad</th>
+        <th>Unitario</th>
+        <th>Total</th>
+      </tr>
+    </thead>
+    <tbody>${filas}</tbody>
+  </table>
+  <div class="total">Total Bs. ${total}</div>
+  <div class="son">Son : ${son} Bolivianos.</div>
+  <div class="obs">Observación : ${obs}</div>
+  <div class="firmas">
+    <div class="firma"><div class="linea"></div>Entregué Conforme</div>
+    <div class="firma"><div class="linea"></div>Recibí Conforme</div>
+  </div>
+  <div class="pie">Usuario : ${usuario}</div>
+</div>`;
+}
+
+export function buildNotaEntregaHtml(data: NotaEntregaData, opts?: { copias?: number }): string {
+  const copias = Math.min(3, Math.max(1, Math.trunc(opts?.copias ?? 1)));
+  const titulo = escHtml(`Nota de Entrega Nru. ${data.numeroDocumento}`);
+  const bodies: string[] = [];
+  for (let i = 1; i <= copias; i++) {
+    const sepClass = i > 1 ? " ticket-page" : "";
+    // Envolver en página propia para forzar hoja separada al imprimir.
+    bodies.push(`<section class="page${sepClass}">${buildTicketBodyHtml(data)}</section>`);
+  }
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -57,10 +99,6 @@ export function buildNotaEntregaHtml(data: NotaEntregaData): string {
   <title>${titulo}</title>
   <style>
     * { box-sizing: border-box; }
-    /*
-      Tamaño como el ticket original (compacto).
-      Arial + peso medio-alto: se lee en Elgin sin agrandar el formato.
-    */
     html, body {
       margin: 0;
       padding: 0;
@@ -72,11 +110,15 @@ export function buildNotaEntregaHtml(data: NotaEntregaData): string {
       font-weight: 600;
       color: #000;
       margin: 0;
-      padding: 0 2mm 2mm;
+      padding: 0;
       line-height: 1.25;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
+    .page {
+      padding: 1mm 2mm 3mm;
+    }
+    .ticket { padding-bottom: 2mm; }
     .top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 4px; }
     .marca { font-weight: 700; font-size: 11pt; }
     .hora { font-size: 9.5pt; font-weight: 600; }
@@ -108,65 +150,74 @@ export function buildNotaEntregaHtml(data: NotaEntregaData): string {
     .total { margin-top: 8px; font-weight: 700; font-size: 11pt; }
     .son { margin-top: 4px; font-size: 9.5pt; font-weight: 600; }
     .obs { margin-top: 6px; font-size: 9.5pt; font-weight: 600; }
-    .firmas { display: flex; justify-content: space-between; margin-top: 20px; gap: 12px; font-size: 9pt; font-weight: 600; }
+    .firmas {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 28px;
+      gap: 12px;
+      font-size: 9pt;
+      font-weight: 600;
+    }
     .firma { flex: 1; text-align: center; }
-    .firma .linea { border-bottom: 1px solid #000; height: 18px; margin-bottom: 3px; }
-    .pie { margin-top: 12px; font-size: 9pt; font-weight: 600; }
+    .firma .linea {
+      border-bottom: 1px solid #000;
+      height: 36px;
+      margin-bottom: 4px;
+    }
+    .pie { margin-top: 14px; font-size: 9pt; font-weight: 600; }
+    /*
+      Hoja fija 80mm: con "auto" Chrome ignora saltos y pega las 2 copias.
+      Altura generosa para firmas + varias líneas; el driver térmico corta por página.
+    */
     @page {
-      size: 80mm auto;
+      size: 80mm 200mm;
       margin: 0;
     }
     @media print {
       html, body {
         margin: 0 !important;
         padding: 0 !important;
+        height: auto !important;
       }
-      body {
+      .page {
         padding: 1mm 2mm 2mm !important;
-        font-size: 10pt;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      /* Cada copia = hoja nueva (no una sola tira continua) */
+      .page.ticket-page {
+        break-before: page;
+        page-break-before: always;
+      }
+      .page:not(:last-child) {
+        break-after: page;
+        page-break-after: always;
       }
     }
   </style>
 </head>
 <body>
-  <div class="top">
-    ${tienda ? `<div class="marca">${tienda}</div>` : "<div></div>"}
-    <div class="hora">${hora}</div>
-  </div>
-  <div class="titulo">${titulo}</div>
-  <div class="fecha">${fecha}</div>
-  <div class="cliente"><strong>Cliente :</strong> ${cliente}</div>
-  <table class="items">
-    <thead>
-      <tr>
-        <th>Codigo</th>
-        <th>Descripcion</th>
-        <th>Cantidad</th>
-        <th>Unitario</th>
-        <th>Total</th>
-      </tr>
-    </thead>
-    <tbody>${filas}</tbody>
-  </table>
-  <div class="total">Total Bs. ${total}</div>
-  <div class="son">Son : ${son} Bolivianos.</div>
-  <div class="obs">Observación : ${obs}</div>
-  <div class="firmas">
-    <div class="firma"><div class="linea"></div>Entregué Conforme</div>
-    <div class="firma"><div class="linea"></div>Recibí Conforme</div>
-  </div>
-  <div class="pie">Usuario : ${usuario}</div>
+  ${bodies.join("\n")}
 </body>
 </html>`;
 }
 
+export type OpenNotaEntregaPrintOpts = {
+  /** Crédito: 2 copias (local + cliente). Default 1. */
+  copias?: number;
+};
+
 /** Impresión por iframe oculto (no usa popup; evita el bloqueador del navegador). */
-export function openNotaEntregaPrint(data: NotaEntregaData): { ok: true } | { ok: false; message: string } {
+export function openNotaEntregaPrint(
+  data: NotaEntregaData,
+  opts?: OpenNotaEntregaPrintOpts
+): { ok: true } | { ok: false; message: string } {
   if (typeof document === "undefined") {
     return { ok: false, message: "Impresión no disponible." };
   }
 
-  const html = buildNotaEntregaHtml(data);
+  const copias = opts?.copias ?? 1;
+  const html = buildNotaEntregaHtml(data, { copias });
   const prev = document.getElementById("nota-entrega-print-frame");
   if (prev) prev.remove();
 
@@ -174,13 +225,14 @@ export function openNotaEntregaPrint(data: NotaEntregaData): { ok: true } | { ok
   iframe.id = "nota-entrega-print-frame";
   iframe.setAttribute("aria-hidden", "true");
   iframe.setAttribute("title", "Impresión nota de entrega");
-  // Ancho real ~80 mm: si es 0×0 Chrome escala mal y el ticket sale enorme.
+  // Vista previa del iframe: ~una hoja térmica por copia
+  const altoMm = 200 * Math.min(3, Math.max(1, copias));
   iframe.style.cssText = [
     "position:fixed",
     "left:0",
     "top:0",
     "width:80mm",
-    "height:120mm",
+    `height:${altoMm}mm`,
     "border:0",
     "opacity:0",
     "pointer-events:none",
@@ -221,7 +273,6 @@ export function openNotaEntregaPrint(data: NotaEntregaData): { ok: true } | { ok
     globalThis.setTimeout(cleanup, 60_000);
   };
 
-  // Esperar un frame para que el layout del iframe tenga tamaño real.
   globalThis.requestAnimationFrame(() => {
     globalThis.setTimeout(doPrint, 250);
   });

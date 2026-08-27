@@ -1,5 +1,6 @@
 import { AdminButtonLink } from "@/app/admin/_components/admin-button-link";
 import { AdminPageShell } from "@/app/admin/_components/admin-page-shell";
+import { EliminarUsuarioButton } from "@/app/admin/usuarios/_components/eliminar-usuario-button";
 import { setUsuarioActivoAction } from "@/app/admin/usuarios/actions";
 import { requireAdmin } from "@/lib/auth/require-role";
 import { etiquetaRolEspanol } from "@/lib/data/roles";
@@ -87,12 +88,20 @@ export default async function AdminUsuariosPage({
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <Link
-                      href={`/admin/usuarios/${u.id}`}
-                      className="text-rose-400 hover:text-rose-300 hover:underline"
-                    >
-                      Editar
-                    </Link>
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      <Link
+                        href={`/admin/usuarios/${u.id}`}
+                        className="text-rose-400 hover:text-rose-300 hover:underline"
+                      >
+                        Editar
+                      </Link>
+                      <EliminarUsuarioButton
+                        usuarioId={u.id}
+                        username={u.username}
+                        disabled={u.id === session.userId}
+                        disabledTitle="No podés eliminarte a vos mismo"
+                      />
+                    </div>
                   </td>
                 </tr>
               ))

@@ -35,6 +35,7 @@ export type VentaCatalogoApiRow = {
   medida: string | null;
   unidad: string | null;
   descripcion: string | null;
+  repuesto: string | null;
   marca_auto: string | null;
   procedencia: string | null;
   qr_payload: string;

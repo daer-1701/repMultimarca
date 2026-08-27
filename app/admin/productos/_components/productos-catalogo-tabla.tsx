@@ -194,10 +194,13 @@ export function ProductosCatalogoTabla({
     idxAccion,
   } = columnIndices;
 
-  const onColumnResizeMove = useCallback((e: MouseEvent) => {
+  const onColumnResizeMove = useCallback((e: MouseEvent | TouchEvent) => {
     const d = resizeDragRef.current;
     if (!d) return;
-    const delta = e.clientX - d.startX;
+    const clientX = "touches" in e ? e.touches[0]?.clientX : e.clientX;
+    if (clientX == null) return;
+    if ("touches" in e) e.preventDefault();
+    const delta = clientX - d.startX;
     const nw = Math.max(COL_MIN, Math.round(d.startWidth + delta));
     setColWidths((prev) => {
       if (prev[d.index] === nw) return prev;
@@ -213,32 +216,46 @@ export function ProductosCatalogoTabla({
     document.body.style.userSelect = "";
     document.removeEventListener("mousemove", onColumnResizeMove);
     document.removeEventListener("mouseup", onColumnResizeEnd);
+    document.removeEventListener("touchmove", onColumnResizeMove);
+    document.removeEventListener("touchend", onColumnResizeEnd);
+    document.removeEventListener("touchcancel", onColumnResizeEnd);
   }, [onColumnResizeMove]);
 
   const beginColumnResize = useCallback(
-    (e: React.MouseEvent, colIndex: number) => {
-      e.preventDefault();
-      e.stopPropagation();
+    (clientX: number, colIndex: number) => {
       resizeDragRef.current = {
         index: colIndex,
-        startX: e.clientX,
+        startX: clientX,
         startWidth: colWidths[colIndex],
       };
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
       document.addEventListener("mousemove", onColumnResizeMove);
       document.addEventListener("mouseup", onColumnResizeEnd);
+      document.addEventListener("touchmove", onColumnResizeMove, { passive: false });
+      document.addEventListener("touchend", onColumnResizeEnd);
+      document.addEventListener("touchcancel", onColumnResizeEnd);
     },
     [colWidths, onColumnResizeMove, onColumnResizeEnd]
   );
 
-  /** Borde derecho de la columna: usable en cabecera y en cualquier fila. */
+  /** Borde derecho de la columna: usable en cabecera y en cualquier fila (mouse + touch). */
   const resizeHandle = useCallback(
     (colIndex: number, label: string) => (
       <span
-        className={`absolute right-0 top-0 z-20 h-full w-4 min-w-[14px] max-w-[18px] cursor-col-resize ${resizeHandleHover}`}
+        className={`absolute right-0 top-0 z-20 h-full w-5 min-w-[18px] max-w-[28px] touch-none cursor-col-resize sm:w-4 sm:min-w-[14px] sm:max-w-[18px] ${resizeHandleHover}`}
         style={{ transform: "translateX(50%)" }}
-        onMouseDown={(e) => beginColumnResize(e, colIndex)}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          beginColumnResize(e.clientX, colIndex);
+        }}
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          const t = e.touches[0];
+          if (!t) return;
+          beginColumnResize(t.clientX, colIndex);
+        }}
         onClick={(e) => e.stopPropagation()}
         role="separator"
         aria-orientation="vertical"
@@ -251,8 +268,46 @@ export function ProductosCatalogoTabla({
   const nSuc = sucursales.length;
   const colSpan = labels.length;
 
+  function renderAccion(r: ProductoCatalogoRowConStock) {
+    if (!mostrarAccion) return null;
+    if (modoAccion === "agregar" && onAgregar) {
+      const stockRef =
+        sucursalReferenciaId != null
+          ? r.stocksPorSucursal.get(sucursalReferenciaId) ?? 0
+          : r.stock_total;
+      const yaEnLista = idsEnCarrito?.has(r.id) ?? false;
+      const puede = stockRef > 0;
+      return (
+        <button
+          type="button"
+          disabled={!puede}
+          title={
+            stockRef < 1
+              ? "Sin stock en la sucursal origen."
+              : yaEnLista
+                ? "Sumar una unidad más al traspaso"
+                : "Agregar al traspaso"
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            if (puede) onAgregar(r);
+          }}
+          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-35"
+        >
+          <ShoppingCart className="h-3.5 w-3.5" strokeWidth={2} />
+          {yaEnLista ? "+1" : "Agregar"}
+        </button>
+      );
+    }
+    return (
+      <Link href={`/admin/productos/${r.id}`} className={linkClass} onClick={(e) => e.stopPropagation()}>
+        Editar
+      </Link>
+    );
+  }
+
   return (
-    <div className="max-h-[min(75dvh,720px)] overflow-y-auto overflow-x-auto rounded-2xl border border-white/10 bg-slate-900/40 overscroll-contain">
+    <div className="max-h-[min(75dvh,720px)] overflow-y-auto overflow-x-auto rounded-2xl border border-white/10 bg-slate-900/40 overscroll-contain [-webkit-overflow-scrolling:touch]">
       <table
         className={`table-fixed border-collapse border ${tableBorder} text-left text-xs`}
         style={{ width: tablaAnchoPx, minWidth: tablaAnchoPx }}
@@ -338,6 +393,8 @@ export function ProductosCatalogoTabla({
                       codigo={r.codigo}
                       qrPayload={r.qr_payload}
                       descripcion={r.descripcion ?? r.nombre}
+                      medida={r.medida}
+                      repuesto={r.repuesto}
                       imagenesUrls={r.imagenes_urls}
                       onOpenInteraction={(e) => e.stopPropagation()}
                     />
@@ -359,8 +416,8 @@ export function ProductosCatalogoTabla({
                     {r.medida ?? "—"}
                     {resizeHandle(4, labels[4])}
                   </td>
-                  <td className={`${cellPad} ${borderR} relative truncate font-medium`} title={r.descripcion ?? ""}>
-                    {r.descripcion ?? r.nombre}
+                  <td className={`${cellPad} ${borderR} relative truncate font-medium`} title={(r.descripcion || r.nombre) ?? ""}>
+                    {r.descripcion?.trim() || r.nombre}
                     {resizeHandle(5, labels[5])}
                   </td>
                   <td className={`${cellPad} ${borderR} relative truncate`}>
@@ -441,45 +498,7 @@ export function ProductosCatalogoTabla({
                   </td>
                   {mostrarAccion ? (
                     <td className={`${cellPad} ${borderR} relative text-right`}>
-                      {modoAccion === "agregar" && onAgregar ? (
-                        (() => {
-                          const stockRef =
-                            sucursalReferenciaId != null
-                              ? r.stocksPorSucursal.get(sucursalReferenciaId) ?? 0
-                              : r.stock_total;
-                          const yaEnLista = idsEnCarrito?.has(r.id) ?? false;
-                          const puede = stockRef > 0;
-                          return (
-                            <button
-                              type="button"
-                              disabled={!puede}
-                              title={
-                                stockRef < 1
-                                  ? "Sin stock en la sucursal origen."
-                                  : yaEnLista
-                                    ? "Sumar una unidad más al traspaso"
-                                    : "Agregar al traspaso"
-                              }
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (puede) onAgregar(r);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-35"
-                            >
-                              <ShoppingCart className="h-3.5 w-3.5" strokeWidth={2} />
-                              {yaEnLista ? "+1" : "Agregar"}
-                            </button>
-                          );
-                        })()
-                      ) : (
-                        <Link
-                          href={`/admin/productos/${r.id}`}
-                          className={linkClass}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          Editar
-                        </Link>
-                      )}
+                      {renderAccion(r)}
                       {resizeHandle(idxAccion, labels[idxAccion] ?? "Acción")}
                     </td>
                   ) : null}

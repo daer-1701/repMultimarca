@@ -1,5 +1,9 @@
-"use client";
-
+import {
+  ETIQUETA_LOGO_SRC,
+  openEtiquetaProductoQl600PrintPng,
+  QL600_LABEL_HEIGHT_MM,
+  QL600_LABEL_WIDTH_MM,
+} from "@/lib/reportes/etiqueta-producto-ql600";
 import { ChevronLeft, ChevronRight, Download, Images, Printer, QrCode, X } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useId, useState } from "react";
@@ -8,379 +12,174 @@ import { createPortal } from "react-dom";
 const btnQrAction =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-slate-800/90 px-3 py-2 text-xs font-medium text-slate-100 hover:border-sky-500/40 hover:bg-slate-800";
 
-/** Textos fijos del formato etiqueta (imprimir / PNG). Marca = logo (`public/brand/…`). */
-const ETIQUETA_SUB_DERECHA = "AUTOPARTES";
-const ETIQUETA_LOGO_SRC = "/brand/qr-etiqueta-logo.png";
-
-function etiquetaFechaImpresion(): string {
-  return new Date().toLocaleDateString("es-BO", {
-    day: "numeric",
-    month: "numeric",
-    year: "numeric",
-  });
+/** Primeros `n` caracteres (incluye espacios). */
+function takeChars(raw: string, n: number): string {
+  return raw.replace(/\s+/g, " ").trim().slice(0, n);
 }
 
-function escHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-
-function wrapLinesCanvas(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const t = text.trim();
-  if (!t) return ["—"];
-  const words = t.split(/\s+/);
-  const lines: string[] = [];
-  let line = words[0] ?? "";
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i];
-    const test = `${line} ${w}`;
-    if (ctx.measureText(test).width > maxWidth && line.length > 0) {
-      lines.push(line);
-      line = w;
-    } else {
-      line = test;
-    }
+/** Recorta una línea para que quepa en maxWidth (con …). */
+function fitTextWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ell = "…";
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(text.slice(0, mid) + ell).width <= maxWidth) lo = mid;
+    else hi = mid - 1;
   }
-  lines.push(line);
-  return lines;
+  return lo <= 0 ? ell : `${text.slice(0, lo)}${ell}`;
 }
 
-function strokeRoundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.lineTo(x + w - rr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-  ctx.lineTo(x + w, y + h - rr);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  ctx.lineTo(x + rr, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-  ctx.lineTo(x, y + rr);
-  ctx.quadraticCurveTo(x, y, x + rr, y);
-  ctx.closePath();
-  ctx.stroke();
-}
-
-async function downloadQrSheetPng(
-  qrDataUrl: string,
-  meta: { codigo: string; descripcion: string | null }
-): Promise<void> {
-  const safe = meta.codigo.replace(/[^\w.-]+/g, "_").slice(0, 80) || "producto";
+async function loadImage(src: string): Promise<HTMLImageElement> {
   const img = new Image();
   img.crossOrigin = "anonymous";
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
-    img.onerror = () => reject(new Error("qr-img"));
-    img.src = qrDataUrl;
+    img.onerror = () => reject(new Error("img"));
+    img.src = src;
   });
+  return img;
+}
 
-  const logoImg = new Image();
-  logoImg.crossOrigin = "anonymous";
-  const logoOk = await new Promise<boolean>((resolve) => {
-    logoImg.onload = () => resolve(true);
-    logoImg.onerror = () => resolve(false);
-    logoImg.src = `${window.location.origin}${ETIQUETA_LOGO_SRC}`;
-  });
-
-  /** Pegatina compacta (~5,5 cm de ancho al imprimir a 96 dpi). */
-  const LABEL_W = 390;
-  const PAD = 12;
-  const COL_GAP = 8;
-  const LEFT_FR = 0.62;
-  const innerW = LABEL_W - PAD * 2;
-  const leftW = Math.floor((innerW - COL_GAP) * LEFT_FR);
-  const rightW = innerW - COL_GAP - leftW;
-  const boxPad = 9;
-  const descFont = "700 8px Arial, Helvetica, sans-serif";
-  const codeFont = "800 10px ui-monospace, monospace";
-  const lineH = 10;
-  const maxDescLines = 10;
-
-  const measure = document.createElement("canvas").getContext("2d");
-  if (!measure) return;
-  measure.font = descFont;
-  const descUpper = (meta.descripcion?.trim() || "—").toLocaleUpperCase("es");
-  let descLines = wrapLinesCanvas(measure, descUpper, leftW - boxPad * 2);
-  if (descLines.length > maxDescLines) {
-    descLines = descLines.slice(0, maxDescLines);
-    const last = descLines[maxDescLines - 1];
-    descLines[maxDescLines - 1] = `${last.slice(0, 40)}…`;
+/**
+ * Formato etiqueta 62×30 mm @ 300 dpi:
+ * QR izq. | código centrado+grueso · desc(22) · medida(10) · repuesto · logo OSK abajo.
+ */
+async function renderEtiquetaQl600Png(
+  qrDataUrl: string,
+  meta: {
+    codigo: string;
+    descripcion: string | null;
+    medida?: string | null;
+    repuesto?: string | null;
   }
-  const descBlockH = descLines.length * lineH;
-  measure.font = codeFont;
-  const codeH = 16;
-  const boxInnerH = boxPad * 2 + descBlockH + 8 + codeH;
-  const boxH = Math.max(boxInnerH, 96);
-  const qrSize = Math.min(rightW - 6, 118);
-  const rightBlockH = qrSize + 22;
-  const mainH = Math.max(boxH + 6, rightBlockH + 4);
-  const topH = 28;
-  const headerLogoMaxH = 24;
-  const headerLogoMaxW = Math.max(80, Math.floor(innerW * 0.58));
-  const decoH = 8;
-  const LABEL_H = PAD + topH + decoH + 12 + mainH + PAD;
+): Promise<string> {
+  const img = await loadImage(qrDataUrl);
+  let logo: HTMLImageElement | null = null;
+  try {
+    logo = await loadImage(ETIQUETA_LOGO_SRC);
+  } catch {
+    logo = null;
+  }
 
-  const DPR = 3;
+  const DPI = 300;
+  const mm = (v: number) => Math.round((v / 25.4) * DPI);
+  const LABEL_W = mm(QL600_LABEL_WIDTH_MM); // 62
+  const LABEL_H = mm(QL600_LABEL_HEIGHT_MM); // 30
+  const PAD = mm(0.9);
+  const GAP = mm(1.2);
+
   const canvas = document.createElement("canvas");
-  canvas.width = Math.floor(LABEL_W * DPR);
-  canvas.height = Math.floor(LABEL_H * DPR);
+  canvas.width = LABEL_W;
+  canvas.height = LABEL_H;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.scale(DPR, DPR);
+  if (!ctx) throw new Error("canvas-ctx");
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, LABEL_W, LABEL_H);
-  ctx.strokeStyle = "#000000";
-  ctx.lineWidth = 1;
-  strokeRoundRect(ctx, 0.5, 0.5, LABEL_W - 1, LABEL_H - 1, 6);
-
-  let y = PAD;
   ctx.fillStyle = "#000000";
-  ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
-  if (logoOk && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
-    const scale = Math.min(headerLogoMaxW / logoImg.naturalWidth, headerLogoMaxH / logoImg.naturalHeight);
-    const dw = logoImg.naturalWidth * scale;
-    const dh = logoImg.naturalHeight * scale;
-    const dx = PAD;
-    const dy = PAD + topH - 2 - dh;
-    ctx.drawImage(logoImg, dx, dy, dw, dh);
-  }
-  ctx.font = "900 7px Arial, Helvetica, sans-serif";
-  ctx.textAlign = "right";
-  const sub = ETIQUETA_SUB_DERECHA;
-  ctx.fillText(sub, LABEL_W - PAD, y + 11);
-  ctx.textAlign = "left";
-  y += topH;
-  const lineY = y + 1;
-  ctx.fillRect(PAD, lineY, LABEL_W - PAD * 2, 2);
+
+  // Marco QR sólido (relleno): en térmica el stroke fino casi no se ve
+  const border = Math.max(5, mm(0.95));
+  const qrOuter = Math.min(mm(23), LABEL_H - PAD * 2);
+  const gapIn = Math.max(2, mm(0.4));
+  const qrInner = qrOuter - border * 2 - gapIn * 2;
+  const qrX = PAD + mm(0.7);
+  const qrY = (LABEL_H - qrOuter) / 2;
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(qrX, qrY, qrOuter, qrOuter);
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(PAD + (LABEL_W - PAD * 2) * 0.34 - 5, lineY - 2, 10, 5);
+  ctx.fillRect(
+    qrX + border,
+    qrY + border,
+    qrOuter - border * 2,
+    qrOuter - border * 2
+  );
+  ctx.drawImage(img, qrX + border + gapIn, qrY + border + gapIn, qrInner, qrInner);
   ctx.fillStyle = "#000000";
-  y += decoH + 10;
-  const yMain = y;
-  const boxX = PAD;
-  const boxY = yMain;
-  strokeRoundRect(ctx, boxX, boxY, leftW, boxH, 6);
-  ctx.font = descFont;
+
+  const textX = qrX + qrOuter + GAP;
+  const textW = LABEL_W - textX - PAD;
+  const textCenterX = textX + textW / 2;
+
+  // ID grande arriba; descripción/medida/repuesto centrados al medio (como antes)
+  const codeFontPx = Math.max(40, mm(9.0));
+  const descFontPx = Math.max(12, mm(2.35));
+  const pieFontPx = Math.max(10, mm(2.05));
+  const descLineH = Math.round(descFontPx * 1.08);
+  const pieLineH = Math.round(pieFontPx * 1.1);
+
+  const descLine = takeChars(meta.descripcion?.trim() || "—", 22).toLocaleUpperCase("es");
+  const medidaLine = takeChars(meta.medida ?? "", 10).toLocaleUpperCase("es");
+  const repuestoLine = takeChars(meta.repuesto ?? "", 20).toLocaleUpperCase("es");
+  const metaLines = [medidaLine, repuestoLine].filter(Boolean);
+  const metaBlockH = metaLines.length > 0 ? mm(0.25) + metaLines.length * pieLineH : 0;
+
+  // ID arriba
+  const idY = PAD + codeFontPx * 0.86 + mm(1.0);
+  ctx.font = `900 ${codeFontPx}px Arial Black, Arial, Helvetica, sans-serif`;
   ctx.textAlign = "center";
-  let ty = boxY + boxPad + lineH - 1;
-  for (const ln of descLines) {
-    ctx.fillText(ln, boxX + leftW / 2, ty);
-    ty += lineH;
+  const codeStr = fitTextWidth(ctx, meta.codigo.trim() || "—", textW);
+  ctx.lineWidth = Math.max(1.5, mm(0.28));
+  ctx.strokeStyle = "#000000";
+  ctx.strokeText(codeStr, textCenterX, idY);
+  ctx.fillText(codeStr, textCenterX, idY);
+
+  // Letras un poco más abajo del centro
+  const restH = descLineH + metaBlockH;
+  let y = Math.max(
+    idY + mm(0.45) + descFontPx * 0.3,
+    (LABEL_H - restH) / 2 + descFontPx * 0.85 + mm(1.4)
+  );
+
+  ctx.font = `700 ${descFontPx}px Arial, Helvetica, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.fillText(fitTextWidth(ctx, descLine, textW), textX, y);
+  y += descLineH + mm(0.25);
+
+  ctx.font = `700 ${pieFontPx}px Arial, Helvetica, sans-serif`;
+  for (const ln of metaLines) {
+    if (y > LABEL_H - PAD) break;
+    ctx.fillText(fitTextWidth(ctx, ln, textW), textX, y);
+    y += pieLineH;
   }
-  ctx.font = codeFont;
-  ctx.fillText(meta.codigo, boxX + leftW / 2, boxY + boxH - boxPad - 2);
-  ctx.textAlign = "left";
 
-  const colRightX = PAD + leftW + COL_GAP;
-  const qrX = colRightX + (rightW - qrSize) / 2;
-  const qrY = yMain + Math.max(4, (mainH - rightBlockH) / 2);
-  ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
-  ctx.fillStyle = "#000000";
-  ctx.font = "800 9px Arial, Helvetica, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(etiquetaFechaImpresion(), colRightX + rightW / 2, qrY + qrSize + 13);
-  ctx.textAlign = "left";
+  if (logo && logo.naturalWidth > 0 && logo.naturalHeight > 0) {
+    const ratio = logo.naturalWidth / logo.naturalHeight;
+    const maxH = mm(5.6);
+    const maxW = Math.min(textW, mm(16));
+    let lh = maxH;
+    let lw = lh * ratio;
+    if (lw > maxW) {
+      lw = maxW;
+      lh = lw / ratio;
+    }
+    const lx = textX + (textW - lw) / 2 + mm(2.2);
+    const ly = LABEL_H - PAD - lh - mm(1.6);
+    ctx.drawImage(logo, lx, ly, lw, lh);
+  }
 
-  const out = canvas.toDataURL("image/png");
+  return canvas.toDataURL("image/png");
+}
+
+async function downloadQrSheetPng(
+  qrDataUrl: string,
+  meta: {
+    codigo: string;
+    descripcion: string | null;
+    medida?: string | null;
+    repuesto?: string | null;
+  }
+): Promise<void> {
+  const safe = meta.codigo.replace(/[^\w.-]+/g, "_").slice(0, 80) || "producto";
+  const out = await renderEtiquetaQl600Png(qrDataUrl, meta);
   const a = document.createElement("a");
   a.href = out;
-  a.download = `qr-${safe}.png`;
+  a.download = `etiqueta-ql600-${safe}.png`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-}
-
-function printQrWindow(dataUrl: string, modal: { codigo: string; payload: string; descripcion: string | null }) {
-  const w = window.open("", "_blank");
-  if (!w) {
-    window.alert("No se pudo abrir la ventana de impresión. Permití ventanas emergentes para este sitio.");
-    return;
-  }
-  const c = escHtml(modal.codigo);
-  const dRaw = modal.descripcion?.trim() || "—";
-  const d = escHtml(dRaw.toLocaleUpperCase("es"));
-  const subDer = escHtml(ETIQUETA_SUB_DERECHA);
-  const logoSrc = escHtml(`${window.location.origin}${ETIQUETA_LOGO_SRC}`);
-  const fecha = escHtml(etiquetaFechaImpresion());
-  w.document.open();
-  w.document.write(
-    `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><title>Etiqueta ${c}</title>
-<style>
-  @page { margin: 5mm; size: auto; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 12px;
-    background: #e2e8f0;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  .etiqueta {
-    max-width: 220px;
-    margin: 0 auto;
-    background: #fff;
-    color: #000;
-    border: 1px solid #000;
-    border-radius: 6px;
-    padding: 10px 11px 10px;
-    font-family: Arial, Helvetica, sans-serif;
-  }
-  .fila-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 6px;
-  }
-  .marca-logo {
-    flex: 1;
-    min-width: 0;
-    align-self: flex-end;
-    display: block;
-    max-height: 24px;
-    width: auto;
-    max-width: 100%;
-    object-fit: contain;
-    object-position: left bottom;
-  }
-  .sub-der {
-    font-size: 7px;
-    font-weight: 900;
-    text-align: right;
-    line-height: 1.2;
-    max-width: 44%;
-  }
-  .deco-line {
-    position: relative;
-    height: 2px;
-    background: #000;
-    margin: 6px 0 8px;
-  }
-  .deco-line::after {
-    content: "";
-    position: absolute;
-    left: 34%;
-    top: -2px;
-    width: 10px;
-    height: 5px;
-    background: #fff;
-    transform: skewX(-14deg);
-  }
-  .cols {
-    display: flex;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .col-izq {
-    flex: 1.62;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .col-der {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-  }
-  .caja-desc {
-    border: 1px solid #000;
-    border-radius: 6px;
-    padding: 9px 8px 8px;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    min-height: 96px;
-  }
-  .desc-txt {
-    text-align: center;
-    text-transform: uppercase;
-    font-weight: 700;
-    font-size: 8px;
-    line-height: 1.32;
-    word-break: break-word;
-    white-space: pre-wrap;
-  }
-  .codigo-interno {
-    margin-top: 7px;
-    text-align: center;
-    font-weight: 800;
-    font-size: 10px;
-    font-family: ui-monospace, monospace;
-    letter-spacing: 0.02em;
-  }
-  .qr-img {
-    display: block;
-    width: 118px;
-    height: 118px;
-    max-width: 100%;
-    object-fit: contain;
-  }
-  .fecha {
-    margin-top: 4px;
-    font-size: 9px;
-    font-weight: 800;
-  }
-  @media print {
-    body { background: #fff; padding: 2mm; }
-    .etiqueta {
-      border: 1px solid #000;
-      margin: 0;
-      width: 52mm;
-      max-width: 52mm;
-      padding: 2.4mm 2.1mm 2.5mm;
-      border-radius: 1.1mm;
-    }
-    .marca-logo { max-height: 6mm; }
-    .sub-der { font-size: 2.1mm; max-width: 46%; }
-    .deco-line { margin: 1.4mm 0 2mm; }
-    .cols { gap: 1.8mm; }
-    .caja-desc {
-      padding: 2mm 1.6mm 1.6mm;
-      min-height: 22mm;
-      border-radius: 1mm;
-    }
-    .desc-txt { font-size: 2mm; line-height: 1.3; }
-    .codigo-interno { font-size: 2.6mm; margin-top: 1.4mm; }
-    .qr-img { width: 20mm; height: 20mm; }
-    .fecha { font-size: 2.2mm; margin-top: 0.8mm; }
-  }
-</style></head><body>
-<div class="etiqueta">
-  <div class="fila-top">
-    <img class="marca-logo" src="${logoSrc}" width="200" height="24" alt="" />
-    <div class="sub-der">${subDer}</div>
-  </div>
-  <div class="deco-line" aria-hidden="true"></div>
-  <div class="cols">
-    <div class="col-izq">
-      <div class="caja-desc">
-        <div class="desc-txt">${d}</div>
-        <div class="codigo-interno">${c}</div>
-      </div>
-    </div>
-    <div class="col-der">
-      <img class="qr-img" src="${dataUrl}" width="118" height="118" alt="Código QR" />
-      <div class="fecha">${fecha}</div>
-    </div>
-  </div>
-</div>
-</body></html>`
-  );
-  w.document.close();
-  w.focus();
-  setTimeout(() => {
-    w.print();
-    w.addEventListener("afterprint", () => {
-      try {
-        w.close();
-      } catch {
-        /* ignore */
-      }
-    });
-  }, 200);
 }
 
 export type ProductoQrImagenesControlsProps = {
@@ -388,6 +187,9 @@ export type ProductoQrImagenesControlsProps = {
   qrPayload: string;
   /** Texto del producto (se muestra al imprimir / descargar junto al QR). */
   descripcion?: string | null;
+  medida?: string | null;
+  /** Campo `repuesto` del producto (reemplaza marca en la etiqueta). */
+  repuesto?: string | null;
   imagenesUrls: string[];
   size?: "sm" | "md";
   /** Ej.: `e.stopPropagation()` en filas clicables del catálogo */
@@ -398,6 +200,8 @@ export function ProductoQrImagenesControls({
   codigo,
   qrPayload,
   descripcion = null,
+  medida = null,
+  repuesto = null,
   imagenesUrls,
   size = "md",
   onOpenInteraction,
@@ -415,6 +219,8 @@ export function ProductoQrImagenesControls({
     codigo: string;
     payload: string;
     descripcion: string | null;
+    medida: string | null;
+    repuesto: string | null;
   } | null>(null);
   const [imgModal, setImgModal] = useState<{ codigo: string; urls: string[] } | null>(null);
   const [imgIndex, setImgIndex] = useState(0);
@@ -503,6 +309,8 @@ export function ProductoQrImagenesControls({
       codigo,
       payload: payloadEfectivo,
       descripcion: descripcion?.trim() ? descripcion.trim() : null,
+      medida: medida?.trim() ? medida.trim() : null,
+      repuesto: repuesto?.trim() ? repuesto.trim() : null,
     });
   };
 
@@ -588,6 +396,8 @@ export function ProductoQrImagenesControls({
                     void downloadQrSheetPng(qrDataUrl, {
                       codigo: qrModal.codigo,
                       descripcion: qrModal.descripcion,
+                      medida: qrModal.medida,
+                      repuesto: qrModal.repuesto,
                     }).catch(() => {
                       window.alert("No se pudo generar la imagen para descargar.");
                     });
@@ -599,11 +409,47 @@ export function ProductoQrImagenesControls({
                 <button
                   type="button"
                   className={btnQrAction}
-                  onClick={() => printQrWindow(qrDataUrl, qrModal)}
+                  onClick={() => {
+                    void (async () => {
+                      try {
+                        const png = await renderEtiquetaQl600Png(qrDataUrl, {
+                          codigo: qrModal.codigo,
+                          descripcion: qrModal.descripcion,
+                          medida: qrModal.medida,
+                          repuesto: qrModal.repuesto,
+                        });
+                        const pr = await openEtiquetaProductoQl600PrintPng(png, qrModal.codigo);
+                        if (!pr.ok) window.alert(pr.message);
+                      } catch {
+                        window.alert("No se pudo preparar la etiqueta para imprimir.");
+                      }
+                    })();
+                  }}
                 >
                   <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  Imprimir
+                  Imprimir QL-600
                 </button>
+              </div>
+            ) : null}
+            {qrDataUrl && !qrGenError ? (
+              <div className="max-w-[22rem] space-y-1.5 text-left text-[10px] leading-snug text-slate-500">
+                <div className="max-w-[22rem] space-y-1.5 text-left text-[10px] leading-snug">
+                  <p className="font-semibold text-amber-200/90">
+                    Formato: QR · código · desc(22) · medida(10) · repuesto. 1 hoja.
+                  </p>
+                  <ul className="list-disc space-y-1 pl-4 text-slate-500">
+                    <li>
+                      Preferencias: Longitud <span className="text-slate-300">30 mm</span>, Alimentar{" "}
+                      <span className="text-slate-300">3 mm</span>,{" "}
+                      <span className="text-slate-300">Vertical</span>, Copias{" "}
+                      <span className="text-slate-300">1</span>, Cortar cada{" "}
+                      <span className="text-slate-300">1</span>
+                    </li>
+                    <li>
+                      Chrome: Escala <span className="text-slate-300">100</span>, márgenes Ninguno
+                    </li>
+                  </ul>
+                </div>
               </div>
             ) : null}
           </div>

@@ -2,9 +2,11 @@ import "server-only";
 
 import { CATALOGO_FILAS_DEFAULT, CATALOGO_FILAS_MAX } from "@/lib/catalogo-productos-constants";
 import { pool } from "@/lib/db";
+import { ensureProductosProveedorIdColumn } from "@/lib/data/productos";
 import {
   condicionCodigoQrExacta,
   normalizarCodigoPiezaProducto,
+  sqlDescripcionMostrar,
 } from "@/lib/data/producto-codigo-busqueda-exacta";
 import { sqlInt, sqlOffset } from "@/lib/data/sql-utils";
 import type { RowDataPacket } from "mysql2";
@@ -125,49 +127,6 @@ function addFlexibleColumnAnyToken(
 }
 
 /**
- * Tokens más permisivos para el campo «Descripción» del catálogo (más separadores).
- */
-function searchTokensDescripcion(raw: string, maxTokens = 20): string[] {
-  return raw
-    .trim()
-    .slice(0, 400)
-    .split(/[\s,;.\/_|\-–—()[\]{}]+/)
-    .map((t) => t.replace(/%/g, "").replace(/['\u2018\u2019`´]/g, "").trim())
-    .filter((t) => t.length > 0)
-    .map((t) => t.slice(0, 80))
-    .slice(0, maxTokens);
-}
-
-/**
- * Filtro «Descripción»: busca en descripción, nombre y especificación.
- * Por cada palabra: basta que aparezca en **alguno** de esos campos (OR entre columnas).
- * Con 2+ palabras: **todas** deben cumplirse (AND entre palabras), igual que «Buscar (todo)».
- */
-function addFlexibleDescripcionFilter(
-  parts: string[],
-  params: (string | number | null)[],
-  raw: string
-): void {
-  const tokens = searchTokensDescripcion(raw);
-  if (tokens.length === 0) return;
-  const colExprs = [
-    "IFNULL(p.descripcion,'')",
-    "IFNULL(p.nombre,'')",
-    "IFNULL(p.especificacion,'')",
-  ];
-  const perToken = tokens.map(() => {
-    const ors = colExprs.map((c) => `LOWER(${c}) LIKE ?`).join(" OR ");
-    return `(${ors})`;
-  });
-  parts.push(`(${perToken.join(" AND ")})`);
-  for (const tok of tokens) {
-    for (let i = 0; i < colExprs.length; i++) {
-      params.push(tokenLikeParam(tok));
-    }
-  }
-}
-
-/**
  * Búsqueda amplia (`q`): concatena texto útil del producto y exige que cada token aparezca en ese bloque (más
  * flexible que exigir cada token en una sola columna). Tokens con `searchTokensAmplia` (no rompe guiones en códigos).
  * Además, un patrón suelto une trozos con `%` entre espacios, guiones y signos típicos (ej. «ABC 123» vs «ABC-123»).
@@ -177,6 +136,7 @@ function addFlexibleBusquedaAmplia(parts: string[], params: (string | number | n
   if (!normalized) return;
 
   const blob = `LOWER(CONCAT_WS(' ',
+    ${sqlDescripcionMostrar("p")},
     IFNULL(p.nombre,''),
     IFNULL(p.codigo,''),
     IFNULL(p.qr_payload,''),
@@ -185,6 +145,7 @@ function addFlexibleBusquedaAmplia(parts: string[], params: (string | number | n
     IFNULL(p.especificacion,''),
     IFNULL(p.medida,''),
     IFNULL(p.repuesto,''),
+    IFNULL(p.procedencia,''),
     IFNULL(p.marca_auto,'')))`;
 
   const branches: string[] = [];
@@ -234,10 +195,15 @@ function buildWhere(f: CatalogoFiltrosInput): { sql: string; params: (string | n
 
   addFlexibleBusquedaAmplia(parts, params, f.q);
   addCodigoCatalogoFilter(parts, params, f.codigo);
-  addFlexibleColumnAnyToken(parts, params, "IFNULL(p.codigo_pieza,'')", f.codigo_pieza);
+  addFlexibleColumnAnyToken(
+    parts,
+    params,
+    "IFNULL(p.codigo_pieza,'')",
+    normalizarCodigoPiezaProducto(f.codigo_pieza) ?? f.codigo_pieza
+  );
   addFlexibleColumnAnyToken(parts, params, "IFNULL(p.especificacion,'')", f.especificacion);
   addFlexibleColumnAnyToken(parts, params, "IFNULL(p.medida,'')", f.medida);
-  addFlexibleDescripcionFilter(parts, params, f.descripcion);
+  addFlexibleColumnAnyToken(parts, params, sqlDescripcionMostrar("p"), f.descripcion);
   addFlexibleColumnAnyToken(parts, params, "IFNULL(p.repuesto,'')", f.repuesto);
 
   if (f.stock === "cero") {
@@ -271,6 +237,7 @@ export async function countProductosCatalogo(f: CatalogoFiltrosInput): Promise<n
 }
 
 export async function listProductosCatalogo(f: CatalogoFiltrosInput): Promise<ProductoCatalogoRow[]> {
+  await ensureProductosProveedorIdColumn();
   const { sql, params } = buildWhere(f);
   const lim = sqlInt(f.pageSize, CATALOGO_FILAS_MAX);
   const off = sqlOffset(f.pageOffset ?? 0, 1_000_000);
@@ -278,27 +245,44 @@ export async function listProductosCatalogo(f: CatalogoFiltrosInput): Promise<Pr
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT p.id, p.codigo, p.qr_payload, p.codigo_pieza, p.especificacion, p.descripcion, p.repuesto, p.procedencia,
             p.medida, p.nombre, p.unidad, p.marca_auto,
-            (SELECT pr.nombre
-             FROM compra_detalle cd
-             INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
-             INNER JOIN proveedores pr ON pr.id = c.proveedor_id
-             WHERE cd.producto_id = p.id
-             ORDER BY c.fecha DESC, cd.id DESC
-             LIMIT 1) AS proveedor_nombre,
+            COALESCE(
+              (SELECT prn.nombre FROM proveedores prn WHERE prn.id = p.proveedor_id LIMIT 1),
+              (SELECT pr.nombre
+               FROM compra_detalle cd
+               INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
+               INNER JOIN proveedores pr ON pr.id = c.proveedor_id
+               WHERE cd.producto_id = p.id
+               ORDER BY c.fecha DESC, cd.id DESC
+               LIMIT 1)
+            ) AS proveedor_nombre,
             p.precio_venta_lista_bs, p.precio_venta_lista_usd,
             p.punto_tope, p.estado,
-            (SELECT cd.precio_compra_unitario_bs
-             FROM compra_detalle cd
-             INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
-             WHERE cd.producto_id = p.id
-             ORDER BY c.fecha DESC, cd.id DESC
-             LIMIT 1) AS precio_compra_unitario_bs,
-            (SELECT cd.precio_compra_unitario_usd
-             FROM compra_detalle cd
-             INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
-             WHERE cd.producto_id = p.id
-             ORDER BY c.fecha DESC, cd.id DESC
-             LIMIT 1) AS precio_compra_unitario_usd,
+            COALESCE(
+              (SELECT cd.precio_compra_unitario_bs
+               FROM compra_detalle cd
+               INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
+               WHERE cd.producto_id = p.id
+               ORDER BY c.fecha DESC, cd.id DESC
+               LIMIT 1),
+              (SELECT CAST(l.costo_unitario_bs AS CHAR)
+               FROM lotes l
+               WHERE l.producto_id = p.id
+               ORDER BY l.id DESC
+               LIMIT 1)
+            ) AS precio_compra_unitario_bs,
+            COALESCE(
+              (SELECT cd.precio_compra_unitario_usd
+               FROM compra_detalle cd
+               INNER JOIN compras c ON c.id = cd.compra_id AND c.estado = 'confirmada'
+               WHERE cd.producto_id = p.id
+               ORDER BY c.fecha DESC, cd.id DESC
+               LIMIT 1),
+              (SELECT CAST(l.costo_unitario_usd AS CHAR)
+               FROM lotes l
+               WHERE l.producto_id = p.id
+               ORDER BY l.id DESC
+               LIMIT 1)
+            ) AS precio_compra_unitario_usd,
             COALESCE((SELECT SUM(i.stock) FROM inventario i WHERE i.producto_id = p.id), 0) AS stock_total,
             (SELECT GROUP_CONCAT(pi.url_imagen ORDER BY pi.orden ASC, pi.id ASC SEPARATOR '\t')
                FROM producto_imagenes pi WHERE pi.producto_id = p.id) AS imagenes_concat

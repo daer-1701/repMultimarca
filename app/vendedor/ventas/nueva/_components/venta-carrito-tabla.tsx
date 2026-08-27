@@ -207,6 +207,7 @@ export function VentaCarritoTabla({
                         codigo={p.codigo}
                         qrPayload={p.qrPayload || p.codigo}
                         descripcion={descQr}
+                        medida={p.medida}
                         imagenesUrls={p.imagenesUrls}
                         size="sm"
                         onOpenInteraction={(e) => e.stopPropagation()}

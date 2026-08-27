@@ -15,6 +15,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Repuestos — Gestión por sucursal",
   description: "Aplicación para venta de repuestos automotrices, inventario y reportes.",
+  icons: {
+    icon: [{ url: "/img/logo.png", type: "image/png" }],
+    apple: [{ url: "/img/logo.png", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({

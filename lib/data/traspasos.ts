@@ -2,6 +2,7 @@ import "server-only";
 
 import { pool } from "@/lib/db";
 import { getSucursal } from "@/lib/data/sucursales";
+import { sqlDescripcionMostrar } from "@/lib/data/producto-codigo-busqueda-exacta";
 import { sqlInt } from "@/lib/data/sql-utils";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
@@ -50,7 +51,8 @@ export async function searchProductosConStockEnSucursal(
                  OR REPLACE(p.codigo, '.', '') = ?
                  OR p.codigo LIKE ?
                  OR p.nombre LIKE ?
-                 OR IFNULL(p.descripcion, '') LIKE ?
+                 OR ${sqlDescripcionMostrar("p")} LIKE ?
+                 OR IFNULL(p.codigo_pieza, '') LIKE ?
                )
              ORDER BY
                (p.codigo = ?) DESC,
@@ -58,7 +60,7 @@ export async function searchProductosConStockEnSucursal(
                i.stock DESC,
                p.nombre ASC
              LIMIT ${lim}`,
-            [sucursalId, q, qNoDots, `%${q}%`, `%${q}%`, `%${q}%`, q, qNoDots]
+            [sucursalId, q, qNoDots, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, q, qNoDots]
           )
         )[0];
   return rows.map((r) => ({

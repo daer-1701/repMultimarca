@@ -729,7 +729,13 @@ export async function getNotaEntregaData(
 }
 
 export type RegistrarEntregaCreditoResult =
-  | { ok: true; ventaId: number; creditoId: number; nota: NotaEntregaData }
+  | {
+      ok: true;
+      ventaId: number;
+      creditoId: number;
+      nota: NotaEntregaData | null;
+      warning?: string;
+    }
   | { ok: false; message: string };
 
 export async function registrarEntregaCreditoCajero(input: {
@@ -827,10 +833,28 @@ export async function registrarEntregaCreditoCajero(input: {
 
     await conn.commit();
 
-    const nota = await getNotaEntregaData(input.ventaId, input.sucursalId);
-    if (!nota) return { ok: false, message: "No se pudo armar la nota de entrega." };
-
-    return { ok: true, ventaId: input.ventaId, creditoId: ins.insertId, nota };
+    try {
+      const nota = await getNotaEntregaData(input.ventaId, input.sucursalId);
+      if (nota) {
+        return { ok: true, ventaId: input.ventaId, creditoId: ins.insertId, nota };
+      }
+      return {
+        ok: true,
+        ventaId: input.ventaId,
+        creditoId: ins.insertId,
+        nota: null,
+        warning: "Entrega registrada, pero no se pudo armar la nota. Usá Reimprimir.",
+      };
+    } catch (e) {
+      console.error("registrarEntregaCreditoCajero:nota", e);
+      return {
+        ok: true,
+        ventaId: input.ventaId,
+        creditoId: ins.insertId,
+        nota: null,
+        warning: "Entrega registrada, pero no se pudo armar la nota. Usá Reimprimir.",
+      };
+    }
   } catch (e) {
     await conn.rollback();
     console.error("registrarEntregaCreditoCajero", e);

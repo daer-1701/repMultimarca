@@ -17,6 +17,11 @@ export function normalizarCodigoPiezaProducto(raw: string | null | undefined): s
   return v === "" ? null : v;
 }
 
+/** Texto que se muestra como Descripción en tablas: descripcion, o nombre si está vacía. */
+export function sqlDescripcionMostrar(tableAlias = "p"): string {
+  return `COALESCE(NULLIF(TRIM(${tableAlias}.descripcion), ''), IFNULL(${tableAlias}.nombre,''))`;
+}
+
 /**
  * Filtro estricto por código interno / QR: solo el valor ingresado (sin LIKE).
  * Si el texto es solo dígitos, también coincide por valor numérico (ej. 1000 = 001000).

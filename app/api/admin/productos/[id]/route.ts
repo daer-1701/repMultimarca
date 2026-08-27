@@ -1,5 +1,9 @@
 import { getAdminSession } from "@/lib/auth/admin-session";
-import { getProducto, listProductoImagenes } from "@/lib/data/productos";
+import {
+  getProducto,
+  getProductoUltimaCompraPrecio,
+  listProductoImagenes,
+} from "@/lib/data/productos";
 import { NextResponse } from "next/server";
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -19,6 +23,9 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     return NextResponse.json({ error: "No encontrado" }, { status: 404 });
   }
 
-  const imagenes = await listProductoImagenes(id);
-  return NextResponse.json({ producto, imagenes });
+  const [imagenes, ultimaCompra] = await Promise.all([
+    listProductoImagenes(id),
+    getProductoUltimaCompraPrecio(id),
+  ]);
+  return NextResponse.json({ producto, imagenes, ultimaCompra });
 }

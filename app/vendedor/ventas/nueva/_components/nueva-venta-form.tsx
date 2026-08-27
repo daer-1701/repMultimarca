@@ -277,6 +277,7 @@ export function NuevaVentaForm() {
 
   function agregarAlCarrito(p: VentaCarritoProducto) {
     setUltimoScanReferencia(null);
+    if (p.stock < 1) return;
     setLineas((prev) => {
       const idx = prev.findIndex((l) => l.producto.id === p.id);
       if (idx >= 0) {
@@ -284,11 +285,12 @@ export function NuevaVentaForm() {
         const cur = parseQty(copy[idx].cantidad);
         const max = p.stock;
         const next = Math.min(max, cur + 1);
+        if (next < 1) return prev;
         const prevPrecio = copy[idx].precioUnitBs.trim();
         copy[idx] = {
           ...copy[idx],
           producto: fusionarProductoCarrito(copy[idx].producto, p),
-          cantidad: String(Math.max(1, next)),
+          cantidad: String(next),
           precioUnitBs:
             prevPrecio === "" ? defaultPrecioUnitBsStr(p) : copy[idx].precioUnitBs,
         };
